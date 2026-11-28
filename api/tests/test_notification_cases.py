@@ -1,0 +1,251 @@
+"""What the module tells of its notifications: the site at a glance, the brief of its first message, the sending."""
+
+from __future__ import annotations
+
+import asyncio
+from datetime import datetime
+from typing import Any
+
+import pytest
+from conftest import reading_of
+from sqlalchemy import select
+from sqlalchemy.orm import Session
+
+from core.product_modules.notification_detail import (
+    NotificationActionError,
+    NotificationCase,
+    NotificationDetail,
+    NotificationEmailRequest,
+    StoredNotification,
+)
+from models.prospect_db import ProspectDB
+from models.user import User
+
+from devleadhunter_site_care.models.sent_message import SiteCareSentMessage
+from devleadhunter_site_care.models.site import SiteCareSite
+from devleadhunter_site_care.module import SiteCareModule
+from devleadhunter_site_care.services.owner_settings_service import owner_settings_service
+from devleadhunter_site_care.services.site_service import site_service
+
+_TAG: str = "🛠️ Entretien de sites"
+_RAISED_AT: datetime = datetime(2026, 11, 28, 14, 43)
+
+
+def _site(db: Session, owner: User, business_name: str, host: str, **facts: Any) -> SiteCareSite:
+    """A site of the module, checked with a home page that is healthy but for ``facts``."""
+    site = SiteCareSite(
+        user_id=owner.id,
+        business_name=business_name,
+        trade="paysagiste",
+        city="Reims",
+        website=f"https://www.{host}/",
+        host=host,
+        status="",
+        page_slug=site_service.new_page_slug(business_name),
+        search_text=site_service.search_text_of(business_name, "Reims", host),
+    )
+    db.add(site)
+    asyncio.run(
+        site_service.apply_reading(db, site, reading_of(host, **facts), owner_settings_service.get(db, owner.id))
+    )
+    db.commit()
+    return site
+
+
+def _notification(site: SiteCareSite, body: str, payload: dict[str, Any] | None = None) -> StoredNotification:
+    """A notification of the module about a site; without payload, as the ones raised before it existed."""
+    return StoredNotification(
+        id=1,
+        user_id=site.user_id,
+        category="site-care",
+        title=site.business_name,
+        body=f"{_TAG} · {body}",
+        url=f"/dashboard/site-care/sites/{site.id}",
+        payload=payload or {},
+        created_at=_RAISED_AT,
+    )
+
+
+_HACKED_BODY: str = "site piraté. Des liens cachés vers des casinos sont apparus sur sa page d’accueil."
+
+
+@pytest.mark.usefixtures("site_care_module_switched_on")
+class TestTheNotificationOfASite:
+    def test_an_old_hacked_notification_shows_the_site_the_hidden_links_and_its_email(
+        self, db: Session, owner: User
+    ) -> None:
+        site = _site(
+            db,
+            owner,
+            "Bellanger Électricité",
+            "bellanger-electricite.test",
+            gambling_links=["bahis.example"],
+            has_hidden_gambling_link=True,
+        )
+
+        detail: NotificationDetail | None = SiteCareModule().notification_detail(db, _notification(site, _HACKED_BODY))
+
+        assert detail is not None
+        case: NotificationCase = detail.cases[0]
+        assert (case.key, case.title, case.subtitle) == (
+            f"site-{site.id}",
+            "Bellanger Électricité",
+            "Paysagiste · Reims",
+        )
+        assert case.tag is not None and (case.tag.label, case.tag.tone) == ("Site piraté", "red")
+        assert case.summary.startswith("La page d’accueil contient des liens cachés vers des sites de casino")
+        assert case.evidence[0].items == ["bahis.example"]
+        assert (case.website_url, case.open_url) == (site.website, f"/dashboard/site-care/sites/{site.id}")
+        assert case.email is not None and (case.email.recipient_email, case.email.refusal) == (
+            "contact@bellanger-electricite.test",
+            None,
+        )
+        assert detail.payload == {"kind": "hacked", "site_id": site.id, "point_keys": []}
+
+    def test_a_point_that_got_worse_is_found_by_its_key_or_by_its_words(self, db: Session, owner: User) -> None:
+        site = _site(
+            db, owner, "Jardins Guillot", "jardins-guillot.test", https="invalid_certificate", powered_by="PHP/7.4.33"
+        )
+        certificate_fact: str = next(point["fact"] for point in site.points if point["key"] == "https")
+
+        by_words = SiteCareModule().notification_detail(
+            db, _notification(site, f"nouveau point à corriger. {certificate_fact}")
+        )
+        by_key = SiteCareModule().notification_detail(
+            db, _notification(site, "2 nouveaux points.", {"kind": "worse", "site_id": site.id, "point_keys": ["php"]})
+        )
+
+        assert by_words is not None and by_words.cases[0].summary.startswith(certificate_fact)
+        assert by_key is not None and by_key.cases[0].tag is not None
+        assert by_key.cases[0].tag.label.startswith("Version à risque")
+        assert by_key.payload is None
+
+    def test_a_site_already_written_to_says_when_and_offers_no_new_message(self, db: Session, owner: User) -> None:
+        site = _site(db, owner, "Jardins Guillot", "jardins-guillot.test", powered_by="PHP/7.4.33")
+        site.written_at = datetime(2026, 11, 26, 9, 0)
+        db.commit()
+        notification: StoredNotification = _notification(site, "nouveau point à corriger.")
+
+        detail = SiteCareModule().notification_detail(db, notification)
+
+        assert detail is not None and detail.cases[0].email is not None
+        assert detail.cases[0].email.sent_label == "Message envoyé le 26 novembre à contact@jardins-guillot.test"
+        with pytest.raises(NotificationActionError, match="Déjà écrit"):
+            SiteCareModule().notification_email_request(db, notification, f"site-{site.id}")
+
+    def test_a_notification_that_names_no_site_of_the_owner_has_no_case(self, db: Session, owner: User) -> None:
+        stranger = User(name="Autre", email="autre@example.com", hashed_password="x")
+        db.add(stranger)
+        db.commit()
+        site = _site(db, stranger, "Jardins Guillot", "jardins-guillot.test", powered_by="PHP/7.4.33")
+        foreign = StoredNotification(
+            id=2,
+            user_id=owner.id,
+            category="site-care",
+            title="Jardins Guillot",
+            body=f"{_TAG} · nouveau point à corriger.",
+            url=f"/dashboard/site-care/sites/{site.id}",
+            payload={},
+            created_at=_RAISED_AT,
+        )
+        watch_page = StoredNotification(
+            id=3,
+            user_id=owner.id,
+            category="site-care",
+            title="D’autres points à corriger",
+            body=f"{_TAG} · plus de 5 sites en ont un nouveau aujourd’hui.",
+            url="/dashboard/site-care/watch",
+            payload={"kind": "more"},
+            created_at=_RAISED_AT,
+        )
+
+        assert SiteCareModule().notification_detail(db, foreign) is None
+        assert SiteCareModule().notification_detail(db, watch_page) is None
+
+
+@pytest.mark.usefixtures("site_care_module_switched_on")
+class TestTheFirstMessageFromANotification:
+    def test_the_brief_says_what_was_seen_how_to_check_it_the_price_and_the_page(
+        self, db: Session, owner: User
+    ) -> None:
+        site = _site(
+            db,
+            owner,
+            "Bellanger Électricité",
+            "bellanger-electricite.test",
+            gambling_links=["bahis.example"],
+            has_hidden_gambling_link=True,
+        )
+
+        request: NotificationEmailRequest = SiteCareModule().notification_email_request(
+            db, _notification(site, _HACKED_BODY), f"site-{site.id}"
+        )
+
+        assert (request.recipient_email, request.recipient_name) == (
+            "contact@bellanger-electricite.test",
+            "Bellanger Électricité",
+        )
+        assert any("liens cachés vers des sites de casino" in fact for fact in request.brief.facts)
+        assert any("site:bellanger-electricite.test casino" in fact for fact in request.brief.facts)
+        assert request.brief.offer is not None and "390 €" in request.brief.offer
+        assert request.brief.link_url is not None and request.brief.link_url.endswith(f"/bilan/{site.page_slug}")
+        assert request.brief.fallback.subject
+
+    def test_a_case_of_another_site_is_refused(self, db: Session, owner: User) -> None:
+        site = _site(db, owner, "Jardins Guillot", "jardins-guillot.test", powered_by="PHP/7.4.33")
+
+        with pytest.raises(NotificationActionError, match="plus dans vos prospects"):
+            SiteCareModule().notification_email_request(db, _notification(site, "point."), "site-999")
+
+    def test_the_message_kept_by_the_owner_leaves_as_the_site_s_first_message(
+        self, db: Session, owner: User, sender_configured: list[dict[str, Any]]
+    ) -> None:
+        site = _site(db, owner, "Jardins Guillot", "jardins-guillot.test", powered_by="PHP/7.4.33")
+        prospect = ProspectDB(
+            user_id=owner.id,
+            name="Jardins Guillot",
+            email="contact@jardins-guillot.test",
+            category="paysagiste",
+            source="manual",
+            confidence=3,
+        )
+        db.add(prospect)
+        db.commit()
+        site.prospect_id = prospect.id
+        db.commit()
+        page_url: str = f"http://localhost:3001/bilan/{site.page_slug}"
+
+        label: str = asyncio.run(
+            SiteCareModule().send_notification_email(
+                db,
+                _notification(site, "nouveau point à corriger."),
+                f"site-{site.id}",
+                subject="La version de PHP de votre site",
+                body=f"Bonjour,\n\nVotre site tourne avec PHP 7.4.\nTout est noté ici : {page_url}\n\nBonne journée,",
+            )
+        )
+
+        db.refresh(site)
+        sent: SiteCareSentMessage = db.execute(select(SiteCareSentMessage)).scalar_one()
+        assert label == "Mail envoyé à contact@jardins-guillot.test"
+        assert site.written_at is not None and site.prospect_id is not None
+        assert (sent.subject, sent.with_page_link) == ("La version de PHP de votre site", True)
+        assert sender_configured[0]["subject"] == "La version de PHP de votre site"
+        assert sender_configured[0]["html_body"].startswith(
+            "<p>Bonjour,</p><p>Votre site tourne avec PHP 7.4.<br>Tout est noté ici : "
+        )
+
+    def test_a_refusal_of_the_module_reaches_the_owner_in_french(
+        self, db: Session, owner: User, sender_configured: list[dict[str, Any]]
+    ) -> None:
+        site = _site(db, owner, "Jardins Guillot", "jardins-guillot.test", powered_by="PHP/7.4.33")
+        site.email = None
+        db.commit()
+
+        with pytest.raises(NotificationActionError, match="Pas d’adresse e-mail"):
+            asyncio.run(
+                SiteCareModule().send_notification_email(
+                    db, _notification(site, "point."), f"site-{site.id}", subject="Objet", body="Bonjour,"
+                )
+            )
+        assert sender_configured == []

@@ -11,7 +11,7 @@ from __future__ import annotations
 import logging
 from collections import defaultdict
 from collections.abc import Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import UTC, date, datetime
 from typing import ClassVar
 from zoneinfo import ZoneInfo
@@ -44,6 +44,7 @@ class WatchNotification:
         body: What the check found, after the module's tag.
         url: The dashboard page it opens.
         tag: The push tag: a later notification with the same tag replaces it on the device.
+        payload: What it is about (its kind, its site, the points that got worse), for its page in the dashboard.
     """
 
     user_id: int
@@ -52,6 +53,7 @@ class WatchNotification:
     body: str
     url: str
     tag: str
+    payload: dict[str, object] = field(default_factory=dict)
 
 
 class WatchNotifier:
@@ -149,6 +151,7 @@ class WatchNotifier:
                     body=notification.body,
                     url=notification.url,
                     tag=notification.tag,
+                    payload=notification.payload,
                 )
             except Exception:
                 logger.warning("[SiteCare] could not send the watch notification %s", notification.tag, exc_info=True)
@@ -187,6 +190,7 @@ class WatchNotifier:
             ),
             url=self._site_url(site),
             tag=f"site-care-watch-{site.id}",
+            payload={"kind": "hacked", "site_id": site.id},
         )
 
     def _worse_notification_within_the_day(
@@ -223,6 +227,7 @@ class WatchNotifier:
                 ),
                 url=WATCH_PAGE_URL,
                 tag="site-care-watch-more",
+                payload={"kind": "more"},
             )
         most_pressing_fact: str = worse_points[0].fact
         return WatchNotification(
@@ -237,6 +242,7 @@ class WatchNotifier:
             ),
             url=self._site_url(site),
             tag=f"site-care-watch-{site.id}",
+            payload={"kind": "worse", "site_id": site.id, "point_keys": [point.key.value for point in worse_points]},
         )
 
 

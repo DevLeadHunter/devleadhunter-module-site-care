@@ -137,6 +137,7 @@ class TestWatchNotifications:
                 ),
                 "url": f"/dashboard/site-care/sites/{site.id}",
                 "tag": f"site-care-watch-{site.id}",
+                "payload": {"kind": "hacked", "site_id": site.id},
             }
         ]
 
@@ -154,12 +155,15 @@ class TestWatchNotifications:
         _make_due_again(db, site)
         _run_watch_pass()
 
-        assert [(sent["title"], sent["level"], sent["body"], sent["url"]) for sent in notifications_sent] == [
+        assert [
+            (sent["title"], sent["level"], sent["body"], sent["url"], sent["payload"]) for sent in notifications_sent
+        ] == [
             (
                 "Jardins Guillot",
                 "info",
                 f"{_TAG} · nouveau point à corriger. {_INVALID_CERTIFICATE_FACT}",
                 f"/dashboard/site-care/sites/{site.id}",
+                {"kind": "worse", "site_id": site.id, "point_keys": ["https"]},
             )
         ]
 

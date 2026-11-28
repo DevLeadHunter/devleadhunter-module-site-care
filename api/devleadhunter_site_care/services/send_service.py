@@ -97,7 +97,13 @@ class SendService:
         return self._prospect_refusal(prospect, site.email, naive_utc_now()) if prospect is not None else None
 
     async def send_first_message(
-        self, db: Session, site: SiteCareSite, settings: OwnerSettings, *, with_page_link: bool
+        self,
+        db: Session,
+        site: SiteCareSite,
+        settings: OwnerSettings,
+        *,
+        with_page_link: bool,
+        message: OutgoingMessage | None = None,
     ) -> None:
         """
         Send the first message about a site to its business.
@@ -107,6 +113,8 @@ class SendService:
             site: The site.
             settings: The owner's settings.
             with_page_link: Whether the message carries the link of the page prepared for the owner.
+            message: The message to send as it is (written from a notification and read again), None for the module's
+                own wording.
 
         Raises:
             SiteCareError: The message cannot leave; the reason is in French, ready to be shown.
@@ -114,8 +122,9 @@ class SendService:
         refusal: str | None = self.first_message_refusal(db, site, settings)
         if refusal is not None:
             raise SiteCareError(refusal)
-        message: OutgoingMessage | None = self.writer_for(site, settings).first_message(with_page_link=with_page_link)
-        if message is None or not site.email:
+        if message is None:
+            message = self.writer_for(site, settings).first_message(with_page_link=with_page_link)
+        if message is None or not message.paragraphs or not site.email:
             raise SiteCareError("Rien à écrire pour ce site.")
         identity: SendingIdentity = self._sending_identity(db, site.user_id)
         if unsubscribe_service.is_unsubscribed(db, site.email):

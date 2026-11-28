@@ -27,12 +27,18 @@ from devleadhunter_site_care.routes import (
     sites,
     watch,
 )
+from devleadhunter_site_care.services.notification_cases import site_notification_cases
 from devleadhunter_site_care.services.worker import site_care_worker
 
 if TYPE_CHECKING:
     from fastapi import APIRouter
     from sqlalchemy.orm import Session
 
+    from core.product_modules.notification_detail import (
+        NotificationDetail,
+        NotificationEmailRequest,
+        StoredNotification,
+    )
     from schemas.notification import DemoEventIn
 
 logger = logging.getLogger(__name__)
@@ -108,6 +114,53 @@ class SiteCareModule(ProductModule):
         """
         return [(name, f"{_MIGRATIONS_PACKAGE}.{name}") for name in self.MIGRATION_NAMES]
 
+    def notification_detail(self, db: Session, notification: StoredNotification) -> NotificationDetail | None:
+        """
+        Describe a notification of the module: its site at a glance, and whether its first message can leave.
+
+        Args:
+            db: Active database session.
+            notification: The notification.
+
+        Returns:
+            The site's case, None for a notification that names no site.
+        """
+        return site_notification_cases.detail(db, notification)
+
+    def notification_email_request(
+        self, db: Session, notification: StoredNotification, case_key: str
+    ) -> NotificationEmailRequest:
+        """
+        The first message the notification's site asks for, as a brief for the core's writer.
+
+        Args:
+            db: Active database session.
+            notification: The notification.
+            case_key: The case.
+
+        Returns:
+            The recipient and the brief.
+        """
+        return site_notification_cases.email_request(db, notification, case_key)
+
+    async def send_notification_email(
+        self, db: Session, notification: StoredNotification, case_key: str, *, subject: str, body: str
+    ) -> str:
+        """
+        Send the first message of the notification's site, as the owner kept it.
+
+        Args:
+            db: Active database session.
+            notification: The notification.
+            case_key: The case.
+            subject: The subject kept.
+            body: The text kept.
+
+        Returns:
+            What left.
+        """
+        return await site_notification_cases.send(db, notification, case_key, subject=subject, body=body)
+
     async def handle_demo_beacon(self, db: Session, payload: DemoEventIn) -> None:
         """
         Note that a business owner opened the page prepared for him, and tell the module's owner the first time.
@@ -145,6 +198,7 @@ class SiteCareModule(ProductModule):
                 ),
                 url=f"/dashboard/site-care/sites/{site.id}",
                 tag=f"site-care-page-{site.id}",
+                payload={"kind": "page_event", "site_id": site.id},
             )
         except Exception:
             logger.warning("[SiteCare] could not notify the page event of site %s", site.id, exc_info=True)
