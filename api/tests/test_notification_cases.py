@@ -16,6 +16,7 @@ from core.product_modules.notification_detail import (
     NotificationCase,
     NotificationDetail,
     NotificationEmailRequest,
+    NotificationProblemView,
     StoredNotification,
 )
 from models.prospect_db import ProspectDB
@@ -95,6 +96,9 @@ class TestTheNotificationOfASite:
         assert case.tag is not None and (case.tag.label, case.tag.tone) == ("Site piraté", "red")
         assert case.summary.startswith("La page d’accueil contient des liens cachés vers des sites de casino")
         assert case.evidence[0].items == ["bahis.example"]
+        assert case.problem_view == NotificationProblemView(
+            label="Ce qui est caché dans la page d’accueil", data={"point_key": "hacked"}
+        )
         assert (case.website_url, case.open_url) == (site.website, f"/dashboard/site-care/sites/{site.id}")
         assert case.email is not None and (case.email.recipient_email, case.email.refusal) == (
             "contact@bellanger-electricite.test",
@@ -116,6 +120,7 @@ class TestTheNotificationOfASite:
         )
 
         assert by_words is not None and by_words.cases[0].summary.startswith(certificate_fact)
+        assert by_words.cases[0].problem_view is None
         assert by_key is not None and by_key.cases[0].tag is not None
         assert by_key.cases[0].tag.label.startswith("Version à risque")
         assert by_key.payload is None
@@ -162,10 +167,19 @@ class TestTheNotificationOfASite:
         assert SiteCareModule().notification_detail(db, foreign) is None
         assert SiteCareModule().notification_detail(db, watch_page) is None
 
+    def test_a_problem_the_module_does_not_show_gives_no_page_to_photograph(self) -> None:
+        other_view = NotificationProblemView(label="Le cadenas", data={"point_key": "https"})
+
+        page_html: str | None = asyncio.run(
+            SiteCareModule().notification_problem_page("https://www.jardins-guillot.test/", other_view)
+        )
+
+        assert page_html is None
+
 
 @pytest.mark.usefixtures("site_care_module_switched_on")
 class TestTheFirstMessageFromANotification:
-    def test_the_brief_says_what_was_seen_how_to_check_it_the_price_and_the_page(
+    def test_the_brief_says_what_was_seen_what_it_risks_the_work_the_price_and_the_page(
         self, db: Session, owner: User
     ) -> None:
         site = _site(
@@ -186,7 +200,9 @@ class TestTheFirstMessageFromANotification:
             "Bellanger Électricité",
         )
         assert any("liens cachés vers des sites de casino" in fact for fact in request.brief.facts)
-        assert any("site:bellanger-electricite.test casino" in fact for fact in request.brief.facts)
+        assert any("« Ce site a peut-être été piraté »" in fact for fact in request.brief.facts)
+        assert any("je referme cet accès" in fact for fact in request.brief.facts)
+        assert not any("ne les voit pas" in fact for fact in request.brief.facts)
         assert request.brief.offer is not None and "390 €" in request.brief.offer
         assert request.brief.link_url is not None and request.brief.link_url.endswith(f"/bilan/{site.page_slug}")
         assert request.brief.fallback.subject

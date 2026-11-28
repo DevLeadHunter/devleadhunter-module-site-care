@@ -95,24 +95,36 @@ class LeadWordings:
 
     @staticmethod
     def _hacked(state: PointState, data: dict[str, Any], domain: str) -> LeadWording:
+        linked_hosts: list[Any] = data.get("hosts") or []
+        searched_text: str = next((host for host in linked_hosts if isinstance(host, str)), "casino")
         return LeadWording(
             subject="Des liens de casino sur votre site",
             title=("Votre site contient ", "des liens vers des casinos", ". Ce n’est pas vous qui les avez mis."),
             seen_label="À corriger sans attendre",
             seen_lead="Votre page d’accueil contient des liens cachés vers des sites de casino.",
             seen_rest=(
-                "Un visiteur ne les voit pas, mais Google les lit. Quelqu’un est entré dans votre site pour les y mettre."
+                "Quelqu’un est entré dans votre site, sans votre accord, pour les y mettre. Celui qui a pu les ajouter "
+                "peut aussi modifier le reste de votre site."
             ),
             changes=(
-                "Google finit par afficher un avertissement à côté de votre nom, ou par retirer votre site de ses "
-                "résultats.",
-                "Tant que la porte d’entrée n’est pas refermée, les liens reviennent.",
+                "Google repère ce genre de liens. Il peut écrire « Ce site a peut-être été piraté » sous votre nom, "
+                "ou retirer votre site de ses résultats : vos clients ne vous trouveraient plus.",
+                "Tant que l’accès du pirate reste ouvert, il peut revenir : remettre des liens, ajouter des pages, ou "
+                "envoyer vos visiteurs vers d’autres sites.",
             ),
-            proof_steps=("Ouvrez Google.", f"Tapez : site:{domain} casino"),
+            proof_steps=(
+                "Sur un ordinateur, ouvrez votre page d’accueil.",
+                "Faites un clic droit, puis « Afficher le code source de la page ».",
+                f"Cherchez « {searched_text} » avec Ctrl + F : le lien caché apparaît.",
+            ),
             proof_sentence=(
-                f"Dans Google, tapez « site:{domain} casino » : les pages ajoutées à votre insu apparaissent."
+                "Sur un ordinateur, affichez le code source de votre page d’accueil (clic droit) et cherchez "
+                f"« {searched_text} »."
             ),
-            offer_label="Je nettoie votre site et je referme la porte d’entrée.",
+            offer_label=(
+                "Je retire ces liens, je trouve par où le pirate est entré et je referme cet accès. Google n’a plus "
+                "de raison de signaler votre site."
+            ),
         )
 
     @staticmethod

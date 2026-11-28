@@ -227,6 +227,22 @@ class SiteAddress:
         )
 
 
+@dataclass(frozen=True)
+class HiddenBlock:
+    """
+    A block of a page that its own style hides from the visitor.
+
+    Attributes:
+        start: Where its opening tag starts in the page.
+        content_start: Where its content starts, right after the opening tag.
+        content_end: Where its content ends, at its closing tag (the page's end when it never closes).
+    """
+
+    start: int
+    content_start: int
+    content_end: int
+
+
 class HomePageFacts:
     """Reads the facts of a home page out of its HTML."""
 
@@ -443,11 +459,34 @@ class HomePageFacts:
         Returns:
             True when such a link sits in a block its own style hides.
         """
+        return bool(cls.hidden_gambling_blocks(html, host))
+
+    @classmethod
+    def hidden_gambling_blocks(cls, html: str, host: str) -> list[HiddenBlock]:
+        """
+        The blocks of a page that hide a link to an outside gambling site from its visitor.
+
+        Args:
+            html: The page's HTML.
+            host: The site's own host, whose links never count.
+
+        Returns:
+            The outermost such blocks, in the page's order.
+        """
         link_positions: list[int] = [position for position, _ in cls._outside_gambling_links(html, host)]
         if not link_positions:
-            return False
-        hidden_blocks: list[tuple[int, int]] = cls._hidden_blocks(html)
-        return any(start <= position < end for position in link_positions for start, end in hidden_blocks)
+            return []
+        outermost_blocks: list[HiddenBlock] = []
+        for block in cls._hidden_blocks(html):
+            holds_a_gambling_link: bool = any(
+                block.start <= position < block.content_end for position in link_positions
+            )
+            is_inside_a_kept_block: bool = any(
+                kept_block.start <= block.start < kept_block.content_end for kept_block in outermost_blocks
+            )
+            if holds_a_gambling_link and not is_inside_a_kept_block:
+                outermost_blocks.append(block)
+        return outermost_blocks
 
     @classmethod
     def is_gambling_text(cls, text: str) -> bool:
@@ -491,14 +530,20 @@ class HomePageFacts:
         return links
 
     @classmethod
-    def _hidden_blocks(cls, html: str) -> list[tuple[int, int]]:
-        """Where each block hidden by its own style starts and ends in the page."""
-        blocks: list[tuple[int, int]] = []
+    def _hidden_blocks(cls, html: str) -> list[HiddenBlock]:
+        """Each block of the page hidden by its own style."""
+        blocks: list[HiddenBlock] = []
         for opening in cls._STYLED_TAG.finditer(html):
             tag: str = opening.group("tag").lower()
             if tag in cls._TAGS_WITHOUT_CONTENT or not cls._HIDING_STYLE.search(opening.group("style")):
                 continue
-            blocks.append((opening.start(), cls._end_of_element(html, tag, opening.end())))
+            blocks.append(
+                HiddenBlock(
+                    start=opening.start(),
+                    content_start=opening.end(),
+                    content_end=cls._end_of_element(html, tag, opening.end()),
+                )
+            )
         return blocks
 
     @staticmethod
@@ -617,6 +662,27 @@ class SiteReader:
         except Exception as exc:
             logger.warning("[SiteCare] DNS of %s could not be read: %s", host, exc)
         return reading
+
+    async def read_home_page_html(self, website: str) -> tuple[str, str] | None:
+        """
+        A site's home page as a browser still shows it: in https, behind a bad certificate, or in http.
+
+        Args:
+            website: The site's address.
+
+        Returns:
+            The page's HTML and the address it was served from, None when the site does not answer.
+        """
+        host: str = SiteAddress.host_of(website)
+        if not host:
+            return None
+        for url, should_verify in ((f"https://{host}/", True), (f"https://{host}/", False), (f"http://{host}/", True)):
+            try:
+                response, html, _ = await self._fetch(self._client_or_raise(verify=should_verify), url)
+            except httpx.HTTPError:
+                continue
+            return html, str(response.url)
+        return None
 
     async def read_emails_of_pages(self, urls: list[str]) -> list[str]:
         """

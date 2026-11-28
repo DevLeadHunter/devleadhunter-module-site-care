@@ -37,6 +37,7 @@ if TYPE_CHECKING:
     from core.product_modules.notification_detail import (
         NotificationDetail,
         NotificationEmailRequest,
+        NotificationProblemView,
         StoredNotification,
     )
     from schemas.notification import DemoEventIn
@@ -142,6 +143,19 @@ class SiteCareModule(ProductModule):
             The recipient and the brief.
         """
         return site_notification_cases.email_request(db, notification, case_key)
+
+    async def notification_problem_page(self, website_url: str, problem_view: NotificationProblemView) -> str | None:
+        """
+        The page of a hacked site's hidden casino links, framed and in view, for the core to photograph.
+
+        Args:
+            website_url: The site of the case.
+            problem_view: What the case asked to show.
+
+        Returns:
+            The page's HTML, None when the problem can no longer be shown.
+        """
+        return await site_notification_cases.problem_page(website_url, problem_view)
 
     async def send_notification_email(
         self, db: Session, notification: StoredNotification, case_key: str, *, subject: str, body: str

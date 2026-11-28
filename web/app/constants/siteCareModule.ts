@@ -33,7 +33,7 @@ const SITE_CARE_NAV_GROUPS: UiSidebarGroup[] = [
     heading: 'Prospection',
     links: [
       { to: SITE_CARE_SECTION_PATH, label: 'Mes prospects', icon: 'i-lucide-users' },
-      { to: SITE_CARE_WATCH_PATH, label: 'Veille', icon: 'i-lucide-bell' },
+      { to: SITE_CARE_WATCH_PATH, label: 'Veille', icon: 'i-lucide-radar' },
       { to: SITE_CARE_ASSISTANT_PATH, label: MODULE_ASSISTANT_LABEL, icon: MODULE_ASSISTANT_ICON },
       { to: '/dashboard/emails', label: 'Suivi des emails', icon: 'i-lucide-send' },
     ],

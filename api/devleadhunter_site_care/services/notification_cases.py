@@ -24,6 +24,7 @@ from core.product_modules.notification_detail import (
     NotificationEvidence,
     NotificationFact,
     NotificationLink,
+    NotificationProblemView,
     NotificationTag,
     ProspectEmailBrief,
     ProspectEmailSender,
@@ -33,6 +34,7 @@ from core.product_modules.notification_detail import (
 
 from devleadhunter_site_care.catalog import KIND_LABELS, KIND_TONES, POINT_BY_KEY, IssueKind, PointKey
 from devleadhunter_site_care.models.site import SiteCareSite
+from devleadhunter_site_care.services.hidden_links_page import hidden_links_page
 from devleadhunter_site_care.services.owner_settings_service import OwnerSettings, owner_settings_service
 from devleadhunter_site_care.services.send_service import send_service
 from devleadhunter_site_care.services.site_message import Money, OutgoingMessage
@@ -64,8 +66,8 @@ class SiteNotificationCases:
     """Describes a notification of the module and turns its case into a message."""
 
     SITE_PATH: ClassVar[re.Pattern[str]] = re.compile(r"^/dashboard/site-care/sites/(\d+)")
-    OTHER_POINTS_SHOWN: ClassVar[int] = 3
     SITE_OPEN_LABEL: ClassVar[str] = "Voir la fiche du site"
+    HIDDEN_LINKS_VIEW_LABEL: ClassVar[str] = "Ce qui est caché dans la page d’accueil"
     _EMAIL_SOURCE_LABELS: ClassVar[dict[str, str]] = {
         "listing": "trouvée dans la fiche de l’entreprise",
         "site": "trouvée sur son site",
@@ -105,6 +107,7 @@ class SiteNotificationCases:
             links=[NotificationLink(label="Ouvrir le site", url=site.website)],
             evidence=self._evidence_of(site, point),
             website_url=site.website,
+            problem_view=self._problem_view_of(point),
             open_url=f"/dashboard/site-care/sites/{site.id}",
             email=self._email_action_of(db, site, settings),
         )
@@ -150,9 +153,6 @@ class SiteNotificationCases:
             raise NotificationActionError("Rien à écrire pour ce site.")
         wording: LeadWording = LeadWordings.of(point, site.host)
         price_cents: int | None = settings.price_of(POINT_BY_KEY[point.key].correction)
-        other_facts: list[str] = [
-            other.fact for other in summary.fixes if other.key != point.key and other.kind is not None
-        ][: self.OTHER_POINTS_SHOWN]
         presenter = settings.presenter
         brief: ProspectEmailBrief = ProspectEmailBrief(
             purpose="Prévenir l’entreprise d’un problème vu sur son site et proposer de le corriger.",
@@ -168,16 +168,17 @@ class SiteNotificationCases:
                 + (f" à {site.city}" if site.city else ""),
                 f"Son site : {site.host}",
                 f"Ce qui a été vu sur son site, en le regardant comme un visiteur : {point.fact}",
-                f"Comment il peut le vérifier lui-même : {wording.proof_sentence}",
-                *(f"Autre point relevé sur le site : {fact}" for fact in other_facts),
+                f"Ce que cela veut dire : {wording.seen_rest}",
+                *(f"Ce que cela change pour lui : {change}" for change in wording.changes),
+                f"Ce que tu fais pour lui : {wording.offer_label}",
             ],
             instructions=[
-                "Explique ce qui a été vu en mots simples, et ce que cela change pour lui : ses visiteurs, Google, "
-                "la confiance de ses clients.",
-                "Donne-lui le moyen de le vérifier lui-même.",
-                "Dis que tu peux t’en occuper, et que s’il a déjà quelqu’un pour son site, il peut lui transmettre "
-                "ce mail.",
-                "Donne la page préparée pour lui, où tout est noté, en recopiant son adresse telle quelle.",
+                "Dis ce qui a été vu en une phrase simple, puis ce que cela risque de lui coûter s’il ne fait rien, "
+                "avec ce que les faits en disent.",
+                "Dis ce que tu fais pour lui et ce qu’il y gagne. S’il a déjà quelqu’un pour son site, il peut lui "
+                "transmettre ce mail.",
+                "Donne la page préparée pour lui, où tout est expliqué avec la façon de le vérifier lui-même, en "
+                "recopiant son adresse telle quelle.",
                 "Juste avant « Bonne journée, », la phrase pour dire non.",
             ]
             + ([] if price_cents is not None else ["Dis que tu donnes le prix de la correction avant de commencer."]),
@@ -226,6 +227,21 @@ class SiteNotificationCases:
         except SiteCareError as error:
             raise NotificationActionError(str(error)) from error
         return f"Mail envoyé à {site.email}"
+
+    async def problem_page(self, website_url: str, problem_view: NotificationProblemView) -> str | None:
+        """
+        The page the core photographs to show a case's problem: the hidden casino links of the home page, framed.
+
+        Args:
+            website_url: The site of the case.
+            problem_view: What the case asked to show.
+
+        Returns:
+            The page's HTML, None when the site was cleaned since, does not answer, or the view is not the module's.
+        """
+        if problem_view.data.get("point_key") != PointKey.HACKED.value:
+            return None
+        return await hidden_links_page.build(website_url)
 
     def _notified_site(self, db: Session, notification: StoredNotification) -> _NotifiedSite | None:
         """The site a notification names, from its payload or, for an older one, from its link and its words."""
@@ -356,6 +372,12 @@ class SiteNotificationCases:
                 )
             )
         return evidence
+
+    def _problem_view_of(self, point: SitePoint | None) -> NotificationProblemView | None:
+        """What the core photographs to show the case's problem: the hidden casino links of a hacked site."""
+        if point is None or point.key != PointKey.HACKED:
+            return None
+        return NotificationProblemView(label=self.HIDDEN_LINKS_VIEW_LABEL, data={"point_key": point.key.value})
 
     def _email_action_of(self, db: Session, site: SiteCareSite, settings: OwnerSettings) -> NotificationEmailAction:
         """Whether the first message can leave: already sent, refused (why), or possible."""

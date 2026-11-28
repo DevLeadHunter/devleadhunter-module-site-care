@@ -1,0 +1,97 @@
+"""
+The page the core photographs to show a hacked site's problem: what its home page hides from the visitor, framed in
+red, its casino links highlighted.
+
+The page holds only the hidden blocks, as the site serves them. Nothing in it runs (their scripts are removed and a
+security policy blocks any left), their addresses resolve against the site, and search engines never index it.
+"""
+
+from __future__ import annotations
+
+import html
+import re
+from typing import ClassVar
+
+from devleadhunter_site_care.services.site_reader import HiddenBlock, HomePageFacts, SiteAddress, SiteReader
+
+
+class HiddenLinksPage:
+    """Builds the page that shows the hidden casino links of a home page."""
+
+    FRAME_TITLE: ClassVar[str] = "Caché dans la page d’accueil de {host}"
+    FRAME_LEAD: ClassVar[str] = (
+        "Ce bloc est dans le code de la page, mais son style le cache. Les liens vers des sites de jeux d’argent "
+        "sont surlignés en rouge."
+    )
+    _SCRIPT_TAG: ClassVar[re.Pattern[str]] = re.compile(r"<script\b.*?</script\s*>", re.IGNORECASE | re.DOTALL)
+    _FRAME_STYLE: ClassVar[str] = (
+        "body{margin:0;background:#fff}"
+        "#dlh-revealed{box-sizing:border-box;margin:24px;padding:24px 28px;border:4px solid #dc2626;"
+        "border-radius:12px;color:#111;font:16px/1.55 Arial,Helvetica,sans-serif}"
+        "#dlh-revealed *{display:revert!important;visibility:visible!important;position:static!important;"
+        "opacity:1!important;width:auto!important;height:auto!important;max-width:100%!important;"
+        "max-height:none!important;overflow:visible!important;text-indent:0!important;margin-left:0!important;"
+        "margin-top:0!important;transform:none!important;clip:auto!important;clip-path:none!important;"
+        "color:#111!important;background:transparent!important;font-family:Arial,Helvetica,sans-serif!important;"
+        "font-size:16px!important;line-height:1.55!important}"
+        "#dlh-revealed .dlh-revealed__title{color:#b91c1c!important;font-size:22px!important;font-weight:700!important;"
+        "margin:0 0 6px!important}"
+        "#dlh-revealed .dlh-revealed__lead{color:#444!important;margin:0 0 18px!important}"
+        "#dlh-revealed .dlh-revealed__content{border-top:1px solid #fecaca!important;padding-top:16px!important}"
+        "#dlh-revealed h1,#dlh-revealed h2,#dlh-revealed h3,#dlh-revealed h4{font-size:19px!important;"
+        "font-weight:700!important;margin:0 0 8px!important}"
+        "#dlh-revealed p{margin:0 0 10px!important}"
+        "#dlh-revealed a{color:#b91c1c!important;background:#fee2e2!important;font-weight:700!important;"
+        "text-decoration:underline!important;padding:0 2px!important}"
+    )
+
+    async def build(self, website_url: str) -> str | None:
+        """
+        The page of a site's hidden casino links, read from its home page now.
+
+        Args:
+            website_url: The site.
+
+        Returns:
+            The page's HTML, None when the site does not answer or no longer hides such a link.
+        """
+        async with SiteReader() as reader:
+            home_page: tuple[str, str] | None = await reader.read_home_page_html(website_url)
+        if home_page is None:
+            return None
+        page_html, page_url = home_page
+        host: str = SiteAddress.host_of(website_url)
+        blocks: list[HiddenBlock] = HomePageFacts.hidden_gambling_blocks(page_html, host)
+        if not blocks:
+            return None
+        hidden_contents: list[str] = [page_html[block.content_start : block.content_end] for block in blocks]
+        return self.render(hidden_contents, host=host, page_url=page_url)
+
+    def render(self, hidden_contents: list[str], *, host: str, page_url: str) -> str:
+        """
+        The page showing hidden blocks of a home page, framed and in view.
+
+        Args:
+            hidden_contents: The content of each hidden block, as the site serves it.
+            host: The site's host, named in the frame's title.
+            page_url: The address the home page was served from, which the blocks' addresses resolve against.
+
+        Returns:
+            The page's HTML, without scripts.
+        """
+        contents_html: str = "".join(self._SCRIPT_TAG.sub("", content) for content in hidden_contents)
+        return (
+            '<!doctype html><html lang="fr"><head><meta charset="utf-8">'
+            '<meta http-equiv="Content-Security-Policy" content="script-src \'none\'">'
+            '<meta name="robots" content="noindex, nofollow">'
+            f'<base href="{html.escape(page_url, quote=True)}">'
+            f"<style>{self._FRAME_STYLE}</style></head><body>"
+            '<section id="dlh-revealed">'
+            f'<p class="dlh-revealed__title">{html.escape(self.FRAME_TITLE.format(host=host))}</p>'
+            f'<p class="dlh-revealed__lead">{self.FRAME_LEAD}</p>'
+            f'<div class="dlh-revealed__content">{contents_html}</div>'
+            "</section></body></html>"
+        )
+
+
+hidden_links_page = HiddenLinksPage()
