@@ -151,9 +151,15 @@ class SiteNotificationCases:
         )
         if point is None or fallback_message is None:
             raise NotificationActionError("Rien à écrire pour ce site.")
-        wording: LeadWording = LeadWordings.of(point, site.host)
+        outdated_software: SitePoint | None = summary.outdated_software if point.key == PointKey.HACKED else None
+        wording: LeadWording = LeadWordings.of(point, site.host, outdated_software=outdated_software)
         price_cents: int | None = settings.price_of(POINT_BY_KEY[point.key].correction)
         presenter = settings.presenter
+        software_update_instructions: list[str] = []
+        if outdated_software is not None:
+            software_update_instructions.append(
+                "Dis que la mise à jour fait partie de la correction : c’est elle qui referme la porte au pirate."
+            )
         brief: ProspectEmailBrief = ProspectEmailBrief(
             purpose="Prévenir l’entreprise d’un problème vu sur son site et proposer de le corriger.",
             recipient_name=site.business_name,
@@ -170,6 +176,7 @@ class SiteNotificationCases:
                 f"Ce qui a été vu sur son site, en le regardant comme un visiteur : {point.fact}",
                 f"Ce que cela veut dire : {wording.seen_rest}",
                 *(f"Ce que cela change pour lui : {change}" for change in wording.changes),
+                *self._outdated_software_facts(outdated_software, site.host),
                 f"Ce que tu fais pour lui : {wording.offer_label}",
             ],
             instructions=[
@@ -181,6 +188,7 @@ class SiteNotificationCases:
                 "recopiant son adresse telle quelle.",
                 "Juste avant « Bonne journée, », la phrase pour dire non.",
             ]
+            + software_update_instructions
             + ([] if price_cents is not None else ["Dis que tu donnes le prix de la correction avant de commencer."]),
             offer=(
                 f"La correction coûte {Money.euros(price_cents)}, une seule fois, payée après la correction."
@@ -372,6 +380,14 @@ class SiteNotificationCases:
                 )
             )
         return evidence
+
+    @staticmethod
+    def _outdated_software_facts(outdated_software: SitePoint | None, host: str) -> list[str]:
+        """What the brief tells of a hacked site's software left without security fixes, the likely way in."""
+        if outdated_software is None:
+            return []
+        risk: str = LeadWordings.of(outdated_software, host).changes[0]
+        return [f"Autre point relevé sur son site, lié au piratage : {outdated_software.fact} {risk}"]
 
     def _problem_view_of(self, point: SitePoint | None) -> NotificationProblemView | None:
         """What the core photographs to show the case's problem: the hidden casino links of a hacked site."""

@@ -21,6 +21,14 @@ class PublicPageFinding(BaseModel):
     rest: str
 
 
+class PublicPageProofPhoto(BaseModel):
+    """The photograph of what a hacked page hides, taken for a notification; ``full_url`` shows the whole of it."""
+
+    url: str
+    full_url: str
+    caption: str
+
+
 class PublicPageOffer(BaseModel):
     """The correction offered; ``tag_label`` is None for a correction that is quoted."""
 
@@ -50,6 +58,7 @@ class PublicPage(BaseModel):
     intro: str
     seen: PublicPageFinding
     changes: list[str]
+    proof_photo: PublicPageProofPhoto | None = None
     proof_steps: list[str]
     offer: PublicPageOffer
     goods: list[str]

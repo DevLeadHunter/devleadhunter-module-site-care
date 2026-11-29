@@ -10,6 +10,12 @@ export type SiteCarePublicPageFinding = {
   rest: string
 }
 
+export type SiteCarePublicPageProofPhoto = {
+  url: string
+  full_url: string
+  caption: string
+}
+
 /** `tag_label` is null for a correction that is quoted: the card then shows no tag. */
 export type SiteCarePublicPageOffer = {
   label: string
@@ -35,6 +41,7 @@ export type SiteCarePublicPage = {
   intro: string
   seen: SiteCarePublicPageFinding
   changes: string[]
+  proof_photo: SiteCarePublicPageProofPhoto | null
   proof_steps: string[]
   offer: SiteCarePublicPageOffer
   goods: string[]

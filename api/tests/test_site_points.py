@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from datetime import date, datetime
 
+import pytest
 from conftest import CHECK_DAY, reading_of
 
 from devleadhunter_site_care.catalog import AddressDoubt, IssueKind, PointKey, PointState, SiteStatus, WritingTrigger
@@ -121,6 +122,36 @@ class TestHackedPage:
         )
 
         assert HomePageFacts.has_hidden_gambling_link(html, "bellanger-electricite.test") is True
+
+    @pytest.mark.parametrize(
+        ("html", "expected_word"),
+        [
+            (
+                '<h1>Garage Fabre</h1><div style="position:absolute; left:-7766px">'
+                '<p>Le meilleur casino</p><a href="https://bahis.example/">bahis siteleri</a></div>',
+                "casino",
+            ),
+            (
+                '<p>Partenaire : Géant Casino</p><div style="width:0px; position:absolute">'
+                '<a href="https://bahis.example/">bahis siteleri</a> casino</div>',
+                "bahis",
+            ),
+            (
+                '<h1>Garage Fabre</h1><div style="display:none"><a href="https://bahis.example/">casino bahis</a></div>',
+                None,
+            ),
+            (
+                '<h1>Garage Fabre</h1><div style="position:absolute; top:-9000px">'
+                '<a href="https://online-casino.example/">τα καλυτερα καζινο</a></div>',
+                None,
+            ),
+        ],
+        ids=["off-screen", "word-also-shown", "not-drawn", "no-latin-word"],
+    )
+    def test_the_word_to_search_is_one_only_the_hidden_text_holds_and_a_page_search_finds(
+        self, html: str, expected_word: str | None
+    ) -> None:
+        assert HomePageFacts.hidden_gambling_word(html, "garage-fabre.test") == expected_word
 
     def test_a_link_in_a_block_pushed_off_the_screen_is_hidden(self) -> None:
         html = (

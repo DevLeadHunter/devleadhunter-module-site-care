@@ -71,6 +71,26 @@
       heading="Vérifiez-le vous-même"
       has-tinted-background
     >
+      <figure v-if="props.page.proof_photo" class="flex flex-col gap-3">
+        <a
+          class="border-site-care-line focus-visible:outline-site-care-ink block overflow-hidden rounded-xl border bg-white focus-visible:outline-2 focus-visible:outline-offset-2"
+          :href="props.page.proof_photo.full_url"
+          target="_blank"
+          rel="noopener"
+        >
+          <img
+            class="block h-auto w-full"
+            :src="props.page.proof_photo.url"
+            :alt="`Le bloc caché dans la page d’accueil de ${props.page.domain}`"
+            width="1350"
+            height="900"
+            loading="lazy"
+          />
+        </a>
+        <figcaption class="text-site-care-ink-muted text-[15px] leading-6">
+          {{ props.page.proof_photo.caption }}
+        </figcaption>
+      </figure>
       <ol class="border-site-care-line flex flex-col rounded-xl border bg-white px-6 py-1">
         <li
           v-for="(proofStep, proofStepIndex) in props.page.proof_steps"

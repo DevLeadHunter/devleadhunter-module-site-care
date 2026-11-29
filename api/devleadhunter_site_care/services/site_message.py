@@ -12,7 +12,9 @@ from dataclasses import dataclass, field
 from datetime import datetime
 from urllib.parse import quote
 
-from devleadhunter_site_care.catalog import POINT_BY_KEY, CorrectionKey
+from core.product_modules.notification_detail import NotificationProblemPhotograph
+
+from devleadhunter_site_care.catalog import POINT_BY_KEY, CorrectionKey, PointKey
 from devleadhunter_site_care.services.owner_settings_service import OwnerSettings, Presenter
 from devleadhunter_site_care.services.site_points import FrenchDates, SitePoint
 from devleadhunter_site_care.services.site_summary import SiteSummary
@@ -118,7 +120,9 @@ class SiteMessageWriter:
         lead: SitePoint | None = self._summary.lead
         if lead is None:
             return None
-        wording: LeadWording = LeadWordings.of(lead, self._subject.domain)
+        wording: LeadWording = LeadWordings.of(
+            lead, self._subject.domain, outdated_software=self._summary.outdated_software
+        )
         good_count: int = len(self._summary.good_words)
         looked_count: int = (
             good_count + len(self._summary.hidden_words) + len(self._summary.fixes) + len(self._summary.watches)
@@ -168,12 +172,15 @@ class SiteMessageWriter:
         paragraphs.append("Bonne journée,")
         return OutgoingMessage(subject=f"Le rapport du mois pour {self._subject.domain}", paragraphs=paragraphs)
 
-    def page(self, *, reply_address: str | None) -> dict[str, object] | None:
+    def page(
+        self, *, reply_address: str | None, problem_photograph: NotificationProblemPhotograph | None = None
+    ) -> dict[str, object] | None:
         """
         The page prepared for the owner, as the public route returns it.
 
         Args:
             reply_address: Where « Me répondre » writes to, None when no address is known yet.
+            problem_photograph: The core's photograph of the hidden links of a hacked site, shown as the proof.
 
         Returns:
             The page's content, or None when no point leads the site.
@@ -181,7 +188,9 @@ class SiteMessageWriter:
         lead: SitePoint | None = self._summary.lead
         if lead is None:
             return None
-        wording: LeadWording = LeadWordings.of(lead, self._subject.domain)
+        wording: LeadWording = LeadWordings.of(
+            lead, self._subject.domain, outdated_software=self._summary.outdated_software
+        )
         presenter: Presenter = self._settings.presenter
         price_cents: int | None = self._lead_price_cents(lead)
         other_fixes: list[SitePoint] = [point for point in self._summary.fixes if point is not lead]
@@ -196,6 +205,7 @@ class SiteMessageWriter:
             ),
             "seen": {"label": wording.seen_label, "lead": wording.seen_lead, "rest": wording.seen_rest},
             "changes": list(wording.changes),
+            "proof_photo": self._proof_photo(lead, problem_photograph),
             "proof_steps": list(wording.proof_steps),
             "offer": {
                 "label": wording.offer_label,
@@ -224,6 +234,21 @@ class SiteMessageWriter:
                 reply_address,
                 f"Re: {wording.subject}",
                 "Bonjour,\n\nCe n’est pas moi qui gère le site. La personne à contacter est : ",
+            ),
+        }
+
+    @staticmethod
+    def _proof_photo(lead: SitePoint, photograph: NotificationProblemPhotograph | None) -> dict[str, str] | None:
+        """The photograph of a hacked site's hidden links, with its caption; None for any other lead or none taken."""
+        if photograph is None or lead.key != PointKey.HACKED:
+            return None
+        return {
+            "url": photograph.url,
+            "full_url": photograph.full_url or photograph.url,
+            "caption": (
+                "Le bloc caché dans votre page d’accueil, tel que je l’ai trouvé le "
+                f"{FrenchDates.full(photograph.taken_at.date())}. Les liens vers des sites de jeux d’argent sont "
+                "surlignés en rouge."
             ),
         }
 

@@ -546,6 +546,7 @@ type PublicPage = {
   intro: string // contient le domaine, que la page met en gras
   seen: { label: string; lead: string; rest: string }
   changes: string[]
+  proof_photo: { url: string; full_url: string; caption: string } | null // site piraté : la photo prise pour une notification
   proof_steps: string[]
   offer: {
     label: string
@@ -572,6 +573,7 @@ type PublicPage = {
   "intro": "Bonjour, je suis Camille Morel, développeur web à Rennes. J’ai regardé votre site elagage-renaud.example comme le ferait un visiteur, sans rien y toucher.",
   "seen": { "label": "Point à corriger", "lead": "Votre site tourne avec PHP 7.4, une version qui n’est plus corrigée.", "rest": "PHP est le logiciel qui fait fonctionner votre site. La version 7.4 ne reçoit plus aucun correctif de sécurité depuis novembre 2022." },
   "changes": ["Une faille découverte aujourd’hui dans cette version ne sera jamais réparée. C’est une des portes d’entrée habituelles des pirates.", "Votre hébergeur peut retirer cette version. Le site s’arrêterait alors du jour au lendemain."],
+  "proof_photo": null,
   "proof_steps": ["Appelez votre hébergeur, ou écrivez-lui.", "Demandez-lui : « Quelle version de PHP fait tourner mon site ? »"],
   "offer": { "label": "Je passe votre site sur une version de PHP suivie.", "price_label": "190 €", "note": "Une seule fois. Vous payez après la correction.", "tag_label": "Prix fixe", "reassurances": ["Je fais d’abord une sauvegarde complète.", "Je travaille sur une copie, pas sur votre site.", "Votre site garde la même présentation."] },
   "goods": ["Le cadenas de sécurité est en place."],

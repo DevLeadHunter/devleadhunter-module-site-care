@@ -62,6 +62,8 @@ class SiteReading:
         copyright_years: The years written next to a copyright mark.
         gambling_links: The outside gambling sites the page links to.
         has_hidden_gambling_link: Whether one of those links is hidden from the visitor, the mark of a hacked page.
+        hidden_gambling_word: A gambling word the hidden text holds and the rest of the page does not, which the
+            browser's page search (Ctrl + F) finds; None when the hidden text cannot be found that way.
         has_gambling_title: Whether the page's own title sells gambling.
         host_on_another_domain: The host the home page was finally served from, when it is on another domain.
         has_mail_server: Whether the domain receives mail (MX); None when the lookup failed.
@@ -91,6 +93,7 @@ class SiteReading:
     copyright_years: list[int] = field(default_factory=list)
     gambling_links: list[str] = field(default_factory=list)
     has_hidden_gambling_link: bool = False
+    hidden_gambling_word: str | None = None
     has_gambling_title: bool = False
     host_on_another_domain: str | None = None
     has_mail_server: bool | None = None
@@ -236,11 +239,14 @@ class HiddenBlock:
         start: Where its opening tag starts in the page.
         content_start: Where its content starts, right after the opening tag.
         content_end: Where its content ends, at its closing tag (the page's end when it never closes).
+        is_found_by_page_search: Whether the browser's page search (Ctrl + F) finds its text: true when it is only
+            pushed off the screen, shrunk or transparent, false when the page does not draw it at all.
     """
 
     start: int
     content_start: int
     content_end: int
+    is_found_by_page_search: bool
 
 
 class HomePageFacts:
@@ -333,6 +339,18 @@ class HomePageFacts:
         r"|(?:width|height|max-width|max-height|font-size|opacity)\s*:\s*0(?![.\d]))",
         re.IGNORECASE,
     )
+    _UNDRAWN_STYLE: ClassVar[re.Pattern[str]] = re.compile(
+        r"(?<![\w-])(?:display\s*:\s*none|visibility\s*:\s*hidden)", re.IGNORECASE
+    )
+    SEARCHABLE_GAMBLING_WORDS: ClassVar[tuple[str, ...]] = (
+        "casino",
+        "bahis",
+        "poker",
+        "jackpot",
+        "roulette",
+        "blackjack",
+        "slot",
+    )
     _TAGS_WITHOUT_CONTENT: ClassVar[frozenset[str]] = frozenset(
         {"area", "base", "br", "col", "embed", "hr", "img", "input", "link", "meta", "source", "track", "wbr"}
     )
@@ -380,6 +398,7 @@ class HomePageFacts:
         )
         reading.gambling_links = cls.outside_gambling_links(html, reading.host)
         reading.has_hidden_gambling_link = cls.has_hidden_gambling_link(html, reading.host)
+        reading.hidden_gambling_word = cls.hidden_gambling_word(html, reading.host)
         reading.has_gambling_title = cls.is_gambling_text(cls.title_of(html))
         reading.host_on_another_domain = SiteAddress.host_on_another_domain(reading.host, page_url)
         reading.contact_page_urls = cls.contact_page_urls(html, page_url, reading.host)
@@ -489,6 +508,35 @@ class HomePageFacts:
         return outermost_blocks
 
     @classmethod
+    def hidden_gambling_word(cls, html: str, host: str) -> str | None:
+        """
+        A gambling word only the hidden blocks hold, for the owner to find with Ctrl + F though he sees it nowhere.
+
+        Args:
+            html: The page's HTML.
+            host: The site's own host, whose links never count.
+
+        Returns:
+            The word (« casino »), None when the hidden blocks are not drawn at all or hold no such word.
+        """
+        hidden_blocks: list[HiddenBlock] = cls.hidden_gambling_blocks(html, host)
+        searchable_text: str = " ".join(
+            cls.visible_text(html[block.content_start : block.content_end])
+            for block in hidden_blocks
+            if block.is_found_by_page_search
+        ).lower()
+        page_without_hidden_blocks: str = html
+        for block in reversed(hidden_blocks):
+            page_without_hidden_blocks = (
+                page_without_hidden_blocks[: block.start] + page_without_hidden_blocks[block.content_end :]
+            )
+        shown_text: str = cls.visible_text(page_without_hidden_blocks).lower()
+        return next(
+            (word for word in cls.SEARCHABLE_GAMBLING_WORDS if word in searchable_text and word not in shown_text),
+            None,
+        )
+
+    @classmethod
     def is_gambling_text(cls, text: str) -> bool:
         """
         Whether a text sells gambling.
@@ -535,13 +583,15 @@ class HomePageFacts:
         blocks: list[HiddenBlock] = []
         for opening in cls._STYLED_TAG.finditer(html):
             tag: str = opening.group("tag").lower()
-            if tag in cls._TAGS_WITHOUT_CONTENT or not cls._HIDING_STYLE.search(opening.group("style")):
+            style: str = opening.group("style")
+            if tag in cls._TAGS_WITHOUT_CONTENT or not cls._HIDING_STYLE.search(style):
                 continue
             blocks.append(
                 HiddenBlock(
                     start=opening.start(),
                     content_start=opening.end(),
                     content_end=cls._end_of_element(html, tag, opening.end()),
+                    is_found_by_page_search=cls._UNDRAWN_STYLE.search(style) is None,
                 )
             )
         return blocks

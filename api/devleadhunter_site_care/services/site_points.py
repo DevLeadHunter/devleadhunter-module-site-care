@@ -288,7 +288,7 @@ class SitePointReader:
                 "probablement été piraté.",
                 "Liens cachés vers des sites de casino",
                 IssueKind.HACK,
-                data={"hosts": reading.gambling_links},
+                data={"hosts": reading.gambling_links, "search_word": reading.hidden_gambling_word},
             )
         return SitePoint(PointKey.HACKED, PointState.OK, "Aucun lien suspect sur la page d’accueil.")
 

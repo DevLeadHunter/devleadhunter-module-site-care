@@ -86,6 +86,14 @@ class SiteSummary:
         return IssueKind.OK if self.status == SiteStatus.NOTHING else IssueKind.REVIEW
 
     @property
+    def outdated_software(self) -> SitePoint | None:
+        """The point to fix that leaves the site's software without security fixes (PHP first), None when none does."""
+        return next(
+            (point for key in (PointKey.PHP, PointKey.CMS) for point in self.fixes if point.key == key),
+            None,
+        )
+
+    @property
     def has_security_issue(self) -> bool:
         """Whether a point to fix or to watch is a security matter: a hack, the padlock, PHP, a site software left behind."""
         return any(

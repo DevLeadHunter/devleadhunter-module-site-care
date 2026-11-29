@@ -8,6 +8,7 @@ from typing import Any
 
 import pytest
 from conftest import reading_of
+from fastapi import Response
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
@@ -19,12 +20,15 @@ from core.product_modules.notification_detail import (
     NotificationProblemView,
     StoredNotification,
 )
+from models.notification import Notification
 from models.prospect_db import ProspectDB
 from models.user import User
 
 from devleadhunter_site_care.models.sent_message import SiteCareSentMessage
 from devleadhunter_site_care.models.site import SiteCareSite
 from devleadhunter_site_care.module import SiteCareModule
+from devleadhunter_site_care.routes.public_pages import get_public_page
+from devleadhunter_site_care.schemas.public_page import PublicPage
 from devleadhunter_site_care.services.owner_settings_service import owner_settings_service
 from devleadhunter_site_care.services.site_service import site_service
 
@@ -265,3 +269,79 @@ class TestTheFirstMessageFromANotification:
                 )
             )
         assert sender_configured == []
+
+
+@pytest.mark.usefixtures("site_care_module_switched_on")
+class TestTheHackedSiteWithAnOldVersion:
+    def test_the_brief_offers_the_update_with_the_cleaning_as_the_way_to_close_the_door(
+        self, db: Session, owner: User
+    ) -> None:
+        site = _site(
+            db,
+            owner,
+            "Bellanger Électricité",
+            "bellanger-electricite.test",
+            gambling_links=["bahis.example"],
+            has_hidden_gambling_link=True,
+            powered_by="PHP/7.4.33",
+        )
+
+        request: NotificationEmailRequest = SiteCareModule().notification_email_request(
+            db, _notification(site, _HACKED_BODY), f"site-{site.id}"
+        )
+
+        assert any(
+            fact.startswith("Autre point relevé sur son site, lié au piratage : Le site tourne avec PHP 7.4")
+            for fact in request.brief.facts
+        )
+        assert any("en passant votre site sur une version de PHP suivie" in fact for fact in request.brief.facts)
+        assert any("la mise à jour fait partie de la correction" in rule for rule in request.brief.instructions)
+
+    def test_the_page_shows_the_photograph_its_notification_took_and_a_search_anyone_can_do(
+        self, db: Session, owner: User
+    ) -> None:
+        site = _site(
+            db,
+            owner,
+            "Bellanger Électricité",
+            "bellanger-electricite.test",
+            gambling_links=["bahis.example"],
+            has_hidden_gambling_link=True,
+            hidden_gambling_word="casino",
+        )
+        db.add(
+            Notification(
+                user_id=owner.id,
+                category="site-care",
+                level="warning",
+                title=site.business_name,
+                body=f"{_TAG} · {_HACKED_BODY}",
+                url=f"/dashboard/site-care/sites/{site.id}",
+                attachments={
+                    f"site-{site.id}": {
+                        "status": "ready",
+                        "started_at": "2026-11-28T22:00:00",
+                        "items": [
+                            {
+                                "view": "problem",
+                                "url": "https://bucket.example/problem.webp",
+                                "full_url": "https://bucket.example/problem-full.webp",
+                            }
+                        ],
+                    }
+                },
+            )
+        )
+        db.commit()
+
+        page: PublicPage = asyncio.run(get_public_page(site.page_slug, Response(), db))
+
+        assert page.proof_photo is not None
+        assert (page.proof_photo.url, page.proof_photo.full_url) == (
+            "https://bucket.example/problem.webp",
+            "https://bucket.example/problem-full.webp",
+        )
+        assert "trouvé le 28 novembre 2026" in page.proof_photo.caption
+        assert page.proof_steps[1] == (
+            "Appuyez en même temps sur les touches Ctrl et F (⌘ et F sur un Mac), puis tapez « casino »."
+        )

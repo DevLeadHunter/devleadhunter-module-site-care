@@ -65,20 +65,23 @@ class LeadWordings:
     """Finds the wording of a leading point."""
 
     @classmethod
-    def of(cls, point: SitePoint, domain: str) -> LeadWording:
+    def of(cls, point: SitePoint, domain: str, *, outdated_software: SitePoint | None = None) -> LeadWording:
         """
         The wording of the point that leads a site.
 
         Args:
             point: The leading point, with what the check read (a version, a date).
             domain: The site's address without « www. », for the checks the owner types.
+            outdated_software: The site's software left without security fixes, which the cleaning of a hacked site
+                updates to close the way in; None when it is up to date.
 
         Returns:
             The wording, the point's own facts filled in.
         """
         data: dict[str, Any] = point.data
+        if point.key == PointKey.HACKED:
+            return cls._hacked(data, outdated_software)
         builders = {
-            PointKey.HACKED: cls._hacked,
             PointKey.HTTPS: cls._https,
             PointKey.PHP: cls._php,
             PointKey.CMS: cls._cms,
@@ -94,9 +97,33 @@ class LeadWordings:
         return builders[point.key](point.state, data, domain)
 
     @staticmethod
-    def _hacked(state: PointState, data: dict[str, Any], domain: str) -> LeadWording:
-        linked_hosts: list[Any] = data.get("hosts") or []
-        searched_text: str = next((host for host in linked_hosts if isinstance(host, str)), "casino")
+    def _hacked(data: dict[str, Any], outdated_software: SitePoint | None) -> LeadWording:
+        search_word: object = data.get("search_word")
+        proof_steps: tuple[str, ...] = (
+            (
+                "Sur un ordinateur, ouvrez votre site.",
+                f"Appuyez en même temps sur les touches Ctrl et F (⌘ et F sur un Mac), puis tapez « {search_word} ».",
+                "Votre navigateur compte des résultats, alors que le mot n’apparaît nulle part à l’écran : c’est le "
+                "texte caché.",
+            )
+            if isinstance(search_word, str) and search_word
+            else (
+                "Transmettez cette page à la personne qui s’occupe de votre site : elle retrouvera le bloc caché dans "
+                "le code de la page d’accueil.",
+            )
+        )
+        proof_sentence: str = (
+            f"Sur un ordinateur, ouvrez votre site, appuyez sur Ctrl et F, puis tapez « {search_word} » : votre "
+            "navigateur le trouve alors qu’il n’apparaît nulle part à l’écran."
+            if isinstance(search_word, str) and search_word
+            else "La personne qui s’occupe de votre site retrouvera le bloc caché dans le code de la page d’accueil."
+        )
+        update_clause: str = ""
+        if outdated_software is not None and outdated_software.key == PointKey.PHP:
+            update_clause = ", en passant votre site sur une version de PHP suivie"
+        elif outdated_software is not None:
+            software: str = str(outdated_software.data.get("name", "")).split(" ")[0] or "le logiciel du site"
+            update_clause = f", en mettant à jour {software} et ses extensions"
         return LeadWording(
             subject="Des liens de casino sur votre site",
             title=("Votre site contient ", "des liens vers des casinos", ". Ce n’est pas vous qui les avez mis."),
@@ -112,18 +139,11 @@ class LeadWordings:
                 "Tant que l’accès du pirate reste ouvert, il peut revenir : remettre des liens, ajouter des pages, ou "
                 "envoyer vos visiteurs vers d’autres sites.",
             ),
-            proof_steps=(
-                "Sur un ordinateur, ouvrez votre page d’accueil.",
-                "Faites un clic droit, puis « Afficher le code source de la page ».",
-                f"Cherchez « {searched_text} » avec Ctrl + F : le lien caché apparaît.",
-            ),
-            proof_sentence=(
-                "Sur un ordinateur, affichez le code source de votre page d’accueil (clic droit) et cherchez "
-                f"« {searched_text} »."
-            ),
+            proof_steps=proof_steps,
+            proof_sentence=proof_sentence,
             offer_label=(
-                "Je retire ces liens, je trouve par où le pirate est entré et je referme cet accès. Google n’a plus "
-                "de raison de signaler votre site."
+                f"Je retire ces liens, je trouve par où le pirate est entré et je referme cet accès{update_clause}. "
+                "Google n’a plus de raison de signaler votre site."
             ),
         )
 

@@ -168,3 +168,17 @@ class TestMonthlyReport:
 
 def test_prices_are_written_the_french_way() -> None:
     assert (Money.euros(19000), Money.euros(1990), Money.label(None)) == ("190 €", "19,90 €", "Sur devis")
+
+
+class TestHackedPage:
+    def test_a_page_without_a_word_to_search_asks_the_person_who_runs_the_site(self) -> None:
+        page = _writer(reading_of(gambling_links=["bahis.example"], has_hidden_gambling_link=True)).page(
+            reply_address=None
+        )
+
+        assert page is not None
+        assert page["proof_photo"] is None
+        assert page["proof_steps"] == [
+            "Transmettez cette page à la personne qui s’occupe de votre site : elle retrouvera le bloc caché dans le "
+            "code de la page d’accueil."
+        ]

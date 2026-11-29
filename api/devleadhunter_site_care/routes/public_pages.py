@@ -7,9 +7,13 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from core.database import get_db
+from core.product_modules.notification_detail import NotificationProblemPhotograph
+from services.notification_detail_service import notification_detail_service
 
+from devleadhunter_site_care import MODULE_KEY
 from devleadhunter_site_care.models.site import SiteCareSite
 from devleadhunter_site_care.schemas.public_page import PublicPage
+from devleadhunter_site_care.services.notification_cases import SiteNotificationCases
 from devleadhunter_site_care.services.owner_settings_service import owner_settings_service
 from devleadhunter_site_care.services.send_service import send_service
 
@@ -32,12 +36,13 @@ async def get_public_page(slug: str, response: Response, db: Session = Depends(g
     site: SiteCareSite | None = db.execute(
         select(SiteCareSite).where(SiteCareSite.page_slug == slug, SiteCareSite.archived_at.is_(None))
     ).scalar_one_or_none()
-    page: dict[str, object] | None = (
-        send_service.writer_for(site, owner_settings_service.get(db, site.user_id)).page(
-            reply_address=send_service.reply_address(db, site)
-        )
-        if site is not None
-        else None
+    if site is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Page introuvable")
+    problem_photograph: NotificationProblemPhotograph | None = notification_detail_service.latest_problem_photograph(
+        db, user_id=site.user_id, module_key=MODULE_KEY, case_key=SiteNotificationCases.case_key(site)
+    )
+    page: dict[str, object] | None = send_service.writer_for(site, owner_settings_service.get(db, site.user_id)).page(
+        reply_address=send_service.reply_address(db, site), problem_photograph=problem_photograph
     )
     if page is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Page introuvable")
