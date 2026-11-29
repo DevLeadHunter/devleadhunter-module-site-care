@@ -163,20 +163,37 @@ class TestHackedPage:
         html = (
             '<a href="https://jeux.example/">casino en ligne</a>'
             '<div style="position:absolute; left:-8000px">'
-            '<a href="https://x.com/FCLaliMusicaCH" title="bahis siteleri">bahis  siteleri</a>'
-            '<a href="https://x.com/FCLaliMusicaCH/">bahis siteleri</a>'
+            '<a href="https://x.com/compte-de-paris" title="bahis siteleri">bahis  siteleri</a>'
+            '<a href="https://x.com/compte-de-paris/">bahis siteleri</a>'
             '<a href="https://casino.example/">best online casino &amp; slots</a></div>'
         )
 
-        hidden_links = HomePageFacts.hidden_gambling_links(html, "velo.test")
+        hidden_links = HomePageFacts.hidden_gambling_links(html, "garage-fabre.test")
 
         assert hidden_links == [
-            HiddenGamblingLink(words="bahis siteleri", address="x.com/FCLaliMusicaCH"),
+            HiddenGamblingLink(words="bahis siteleri", address="x.com/compte-de-paris"),
             HiddenGamblingLink(words="best online casino & slots", address="casino.example"),
         ]
 
+    def test_a_hidden_list_of_betting_brands_is_a_hack_whatever_the_words_of_the_day(self) -> None:
+        html = (
+            "<p>Notre atelier</p><marquee style='position: absolute; width: 0px;'>"
+            '<a href="https://x.com/compte-un" title="grandpashabet giriş">grandpashabet giriş</a>'
+            '<a href="https://x.com/compte-deux">Marsbahis</a>'
+            '<a href="https://annuaire.example/">dayı tatilde</a></marquee>'
+        )
+
+        assert HomePageFacts.hidden_gambling_links(html, "garage-fabre.test") == [
+            HiddenGamblingLink(words="grandpashabet giriş", address="x.com/compte-un"),
+            HiddenGamblingLink(words="Marsbahis", address="x.com/compte-deux"),
+        ]
+        assert HomePageFacts.hidden_gambling_word(html, "garage-fabre.test") == "bahis"
+
+    def test_amazed_customers_are_not_gambling(self) -> None:
+        assert HomePageFacts.is_gambling_text("https://avis.example/ Des clients ébahis par le résultat") is False
+
     def test_the_hidden_links_come_back_from_a_stored_reading(self) -> None:
-        reading = reading_of("velo.test")
+        reading = reading_of("garage-fabre.test")
         reading.hidden_gambling_links = [HiddenGamblingLink(words="bahis siteleri", address="x.com/compte")]
 
         stored_back = SiteReading.from_json(reading.to_json())

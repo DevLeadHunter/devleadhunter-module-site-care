@@ -66,9 +66,11 @@ présentation dans Google). « Chercher son email » lit en plus la page de cont
 Un site trop lent à répondre est rangé « à revoir », jamais annoncé comme disparu.
 
 Un piratage n'est retenu que sur des liens **cachés au visiteur** (bloc non affiché, de taille nulle ou poussé hors
-de l'écran) vers des sites de jeux d'argent ; le mot « casino » seul ne suffit pas. Des jeux d'argent montrés
-ouvertement disent autre chose : l'adresse renvoie vers un site de jeux sur un autre domaine, le titre de la page
-vend des jeux, ou un lien de casino est laissé visible. Le nom de domaine a alors sans doute été repris (nom expiré
+de l'écran) vers des sites de jeux d'argent ; le mot « casino » seul ne suffit pas. Un lien se reconnaît à son texte ou à
+son adresse : des mots de jeux en ligne en plusieurs langues, ou le nom d'une marque de paris turque, car les pirates
+changent le texte de leurs liens d'un jour à l'autre. Des jeux d'argent montrés ouvertement disent autre chose :
+l'adresse renvoie vers un site de jeux sur un autre domaine, le titre de la page vend des jeux, ou un lien de casino
+est laissé visible. Le nom de domaine a alors sans doute été repris (nom expiré
 racheté, site refait par un vendeur de liens). Ces sites sont rangés « à revoir » avec ce qui a été vu, sans message :
 rien de ce qui se lit là ne peut être reproché à l'entreprise.
 

@@ -349,7 +349,9 @@ class HomePageFacts:
     GAMBLING_PATTERNS: ClassVar[tuple[re.Pattern[str], ...]] = tuple(
         re.compile(pattern, re.IGNORECASE)
         for pattern in (
-            r"\bbahis\b",
+            r"(?<![éÉ])bahis",
+            r"\b(?:bets10|betcio|casibom|cratosroyalbet|dedebet|dinamobet|grandpashabet|holiganbet|imajbet|jojobet"
+            r"|matadorbet|matbet|meritking|romabet|sahabet|sekabet|ultrabet)\b",
             r"\btogel\b",
             r"\bslot\s*gacor\b",
             r"\bslot\s+online\b",
@@ -392,6 +394,11 @@ class HomePageFacts:
         "roulette",
         "blackjack",
         "slot",
+        "grandpashabet",
+        "jojobet",
+        "casibom",
+        "matadorbet",
+        "holiganbet",
     )
     _TAGS_WITHOUT_CONTENT: ClassVar[frozenset[str]] = frozenset(
         {"area", "base", "br", "col", "embed", "hr", "img", "input", "link", "meta", "source", "track", "wbr"}
