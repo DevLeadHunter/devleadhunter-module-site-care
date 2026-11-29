@@ -341,10 +341,6 @@ class TestHomePage:
         assert "33387000000" in reading.page_digits
         assert reading.emails == ["agence@studio-web.test", "contact@jardins-guillot.test"]
         assert reading.copyright_years == [2019]
-        assert reading.contact_page_urls == [
-            "https://www.jardins-guillot.test/contact",
-            "https://www.jardins-guillot.test/mentions-legales",
-        ]
 
     def test_a_reading_survives_its_storage(self) -> None:
         reading = reading_of(certificate_end=datetime(2026, 11, 29))

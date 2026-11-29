@@ -25,8 +25,9 @@ from devleadhunter_site_care.catalog import (
 from devleadhunter_site_care.models.site import SiteCareSite
 from devleadhunter_site_care.models.watch_event import SiteCareWatchEvent
 from devleadhunter_site_care.services.owner_settings_service import OwnerSettings
+from devleadhunter_site_care.services.site_email_finder import BusinessEmail, SiteEmailFinder
 from devleadhunter_site_care.services.site_points import SitePoint, SitePointReader
-from devleadhunter_site_care.services.site_reader import HomePageFacts, SiteAddress, SiteReader, SiteReading
+from devleadhunter_site_care.services.site_reader import HomePageFacts, SiteReader, SiteReading
 from devleadhunter_site_care.services.site_summary import SiteSummarizer, SiteSummary, WritingRules
 from devleadhunter_site_care.services.wordpress_releases import wordpress_releases
 
@@ -289,7 +290,7 @@ class SiteService:
         site.reading = reading.to_json()
         site.checked_at = reading.read_at
         self._store_summary(site, check.summary)
-        self.adopt_email(site, reading.emails)
+        self.store_found_email(site, BusinessEmail.among(reading.emails, site.host, reading.host_on_another_domain))
         self._note_changes(
             db,
             site,
@@ -352,7 +353,9 @@ class SiteService:
 
     async def find_email(self, db: Session, site: SiteCareSite) -> bool:
         """
-        Look for an email address on the site's home, contact and legal pages.
+        Look for the business's email address on the site's home, contact and legal pages.
+
+        The database connection is given back while the pages are read: a slow site never holds one.
 
         Args:
             db: Active database session.
@@ -362,35 +365,29 @@ class SiteService:
             True when an address was found and stored.
         """
         website: str = site.website
-        host: str = site.host
         db.commit()
         async with SiteReader() as reader:
-            reading: SiteReading = await reader.read(website)
-            emails: list[str] = list(reading.emails)
-            if self.best_email(emails, host) is None and reading.contact_page_urls:
-                emails += await reader.read_emails_of_pages(reading.contact_page_urls)
+            found_email: str | None = await SiteEmailFinder(reader).find(website)
         db.refresh(site)
-        has_found_one: bool = self.adopt_email(site, emails)
+        has_found_one: bool = self.store_found_email(site, found_email)
         db.commit()
         return has_found_one
 
-    def adopt_email(self, site: SiteCareSite, emails: list[str]) -> bool:
+    @staticmethod
+    def store_found_email(site: SiteCareSite, found_email: str | None) -> bool:
         """
-        Give a site without an address the business's own, among those read on its pages (the caller commits).
+        Give a site without an address the one found for its business on its pages (the caller commits).
 
         Args:
             site: The site.
-            emails: The addresses read on the site's pages.
+            found_email: The business's address, None when the pages read gave none.
 
         Returns:
-            True when the site took one; a site that already has an address keeps it.
+            True when the site took it; a site that already has an address keeps it.
         """
-        if site.email is not None:
+        if site.email is not None or found_email is None:
             return False
-        found: str | None = self.best_email(emails, site.host)
-        if found is None:
-            return False
-        site.email, site.email_source = found, "site"
+        site.email, site.email_source = found_email, "site"
         return True
 
     def set_email(self, db: Session, site: SiteCareSite, email: str) -> None:
@@ -421,25 +418,6 @@ class SiteService:
         """
         site.archived_at = naive_utc_now()
         db.commit()
-
-    @staticmethod
-    def best_email(emails: list[str], host: str) -> str | None:
-        """
-        The address of a business among those its pages show.
-
-        Args:
-            emails: The addresses read on the site.
-            host: The site's host.
-
-        Returns:
-            An address on the site's own domain first, else one on a public mailbox; never a third party's (the
-            agency that built the site signs its pages too).
-        """
-        own_domain: str = SiteAddress.mail_domain_of(host)
-        own: list[str] = [email for email in emails if email.split("@")[-1] == own_domain]
-        if own:
-            return next((email for email in own if email.split("@")[0] in ("contact", "info", "accueil")), own[0])
-        return next((email for email in emails if email.split("@")[-1] in HomePageFacts.PUBLIC_MAILBOX_DOMAINS), None)
 
     @staticmethod
     def folded(text: str) -> str:

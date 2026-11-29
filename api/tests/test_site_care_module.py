@@ -84,7 +84,7 @@ def core_search(db: Session, owner: User) -> ProspectSearch:
 
 
 @pytest.fixture
-def readings(monkeypatch: pytest.MonkeyPatch) -> dict[str, SiteReading]:
+def readings(monkeypatch: pytest.MonkeyPatch, emails_found_on_sites: dict[str, str]) -> dict[str, SiteReading]:
     """What each site answers when it is read; a host missing here is a healthy site."""
     by_host: dict[str, SiteReading] = {}
 
@@ -93,11 +93,7 @@ def readings(monkeypatch: pytest.MonkeyPatch) -> dict[str, SiteReading]:
         bare_host = host.removeprefix("www.")
         return by_host.get(bare_host, reading_of(bare_host))
 
-    async def read_pages(_self: SiteReader, urls: list[str]) -> list[str]:
-        return []
-
     monkeypatch.setattr(SiteReader, "read", read)
-    monkeypatch.setattr(SiteReader, "read_emails_of_pages", read_pages)
     return by_host
 
 
@@ -351,6 +347,26 @@ class TestSheet:
 
         assert (removed["tab"], removed["send_refusal"]) == ("no_email", "Pas d’adresse e-mail pour ce prospect.")
         assert (typed["tab"], typed["email"]) == ("to_write", "patron@jardins-guillot.test")
+
+    def test_the_address_is_looked_for_on_the_pages_of_the_site(
+        self,
+        client: TestClient,
+        auth_headers: dict[str, str],
+        site_to_write: dict[str, Any],
+        emails_found_on_sites: dict[str, str],
+    ) -> None:
+        url = f"{_SITES}/{site_to_write['id']}"
+        client.patch(url, json={"email": ""}, headers=auth_headers)
+
+        nothing_found = client.post(f"{url}/find-email", headers=auth_headers).json()
+        emails_found_on_sites["jardins-guillot.test"] = "contact@jardinsguillot.test"
+        found = client.post(f"{url}/find-email", headers=auth_headers).json()
+        emails_found_on_sites["jardins-guillot.test"] = "autre@jardins-guillot.test"
+        kept = client.post(f"{url}/find-email", headers=auth_headers).json()
+
+        assert (nothing_found["tab"], nothing_found["email"]) == ("no_email", None)
+        assert (found["tab"], found["email"]) == ("to_write", "contact@jardinsguillot.test")
+        assert kept["email"] == "contact@jardinsguillot.test"
 
     def test_a_site_taken_out_of_the_list_is_gone(
         self, client: TestClient, auth_headers: dict[str, str], site_to_write: dict[str, Any]

@@ -3,7 +3,8 @@ Reads a business website the way a visitor does: one request for its home page, 
 
 Nothing is submitted, no hidden path is requested, no login is tried. What is read is kept as plain facts
 (:class:`SiteReading`); the twelve points they add up to are decided elsewhere
-(:mod:`devleadhunter_site_care.services.site_points`).
+(:mod:`devleadhunter_site_care.services.site_points`). Looking for a business's email address opens a few more
+public pages (:mod:`devleadhunter_site_care.services.site_email_finder`).
 """
 
 from __future__ import annotations
@@ -17,7 +18,7 @@ from datetime import datetime
 from html import unescape
 from types import TracebackType
 from typing import Any, ClassVar
-from urllib.parse import urljoin, urlparse
+from urllib.parse import urlparse
 
 import dns.asyncresolver
 import dns.exception
@@ -91,7 +92,7 @@ class SiteReading:
         has_tel_link: Whether a phone number is a ``tel:`` link.
         shows_phone: Whether a phone number is written on the page.
         page_digits: Every digit of the visible text and the ``tel:`` links, to look a known number up in.
-        emails: The email addresses shown on the page.
+        emails: The email addresses shown on the page, six at most.
         copyright_years: The years written next to a copyright mark.
         gambling_links: The outside gambling sites the page links to.
         has_hidden_gambling_link: Whether one of those links is hidden from the visitor, the mark of a hacked page.
@@ -104,7 +105,6 @@ class SiteReading:
         has_spf: Whether the domain declares its senders; None when the lookup failed.
         has_dmarc: Whether the domain has a DMARC rule; None when the lookup failed.
         shown_mail_domains: For each domain of a shown address, whether it receives mail (None: lookup failed).
-        contact_page_urls: Links of the home page to its contact and legal pages.
     """
 
     host: str
@@ -135,7 +135,6 @@ class SiteReading:
     has_spf: bool | None = None
     has_dmarc: bool | None = None
     shown_mail_domains: dict[str, bool | None] = field(default_factory=dict)
-    contact_page_urls: list[str] = field(default_factory=list)
 
     @property
     def was_reached(self) -> bool:
@@ -212,6 +211,19 @@ class SiteAddress:
     def bare_host(host: str) -> str:
         """The host without « www. », as a visitor names the site."""
         return host.removeprefix("www.")
+
+    @staticmethod
+    def page_of(url: str) -> str:
+        """
+        The page an address leads to, the same for two links to one page.
+
+        Args:
+            url: A page's address.
+
+        Returns:
+            The address without the section it points at nor its closing slash.
+        """
+        return url.split("#")[0].rstrip("/")
 
     @staticmethod
     def mail_domain_of(host: str) -> str:
@@ -406,7 +418,7 @@ class HomePageFacts:
     _EMAIL_ADDRESS: ClassVar[str] = r"[A-Za-z0-9._%+\-]+@[A-Za-z0-9.\-]+\.[A-Za-z]{2,}"
     _IGNORED_EMAIL_MARKS: ClassVar[tuple[str, ...]] = ("sentry", "wixpress", "example", "domaine.", "votre-", "nom@")
     _IMAGE_SUFFIXES: ClassVar[tuple[str, ...]] = (".png", ".jpg", ".jpeg", ".webp", ".gif", ".svg")
-    _CONTACT_LINK_WORDS: ClassVar[tuple[str, ...]] = ("contact", "mentions", "legal", "impressum")
+    _EMAILS_KEPT_WITH_A_READING: ClassVar[int] = 6
 
     @classmethod
     def read_into(cls, reading: SiteReading, html: str, page_url: str) -> None:
@@ -438,7 +450,7 @@ class HomePageFacts:
             re.search(r"(?:\+|00)?\d(?:[\s.\-]?\d){8,13}", visible) and cls._has_phone_like_number(visible)
         )
         reading.page_digits = re.sub(r"\D", "", visible + " " + " ".join(tel_links))
-        reading.emails = cls.emails_of(html, visible)
+        reading.emails = cls.emails_of(html, visible)[: cls._EMAILS_KEPT_WITH_A_READING]
         reading.copyright_years = sorted(
             {
                 int(year)
@@ -451,7 +463,6 @@ class HomePageFacts:
         reading.hidden_gambling_word = cls.hidden_gambling_word(html, reading.host)
         reading.has_gambling_title = cls.is_gambling_text(cls.title_of(html))
         reading.host_on_another_domain = SiteAddress.host_on_another_domain(reading.host, page_url)
-        reading.contact_page_urls = cls.contact_page_urls(html, page_url, reading.host)
 
     @staticmethod
     def visible_text(html: str) -> str:
@@ -477,17 +488,28 @@ class HomePageFacts:
             visible: Its visible text.
 
         Returns:
-            The addresses in lower case, without the technical ones.
+            The addresses in lower case and in alphabetical order, without the technical ones.
         """
         mailto: list[str] = re.findall(r'href=["\']mailto:([^"\'?]+)', html, flags=re.IGNORECASE)
-        found: set[str] = {
-            match.lower().strip(".") for match in re.findall(cls._EMAIL_ADDRESS, visible + " " + " ".join(mailto))
-        }
+        return cls.emails_in(visible + " " + " ".join(mailto))
+
+    @classmethod
+    def emails_in(cls, text: str) -> list[str]:
+        """
+        The email addresses a text holds.
+
+        Args:
+            text: Words read on a page, or addresses decoded from it.
+
+        Returns:
+            The addresses in lower case and in alphabetical order, without the technical ones.
+        """
+        found: set[str] = {match.lower().strip(".") for match in re.findall(cls._EMAIL_ADDRESS, text)}
         return sorted(
             email
             for email in found
             if not email.endswith(cls._IMAGE_SUFFIXES) and not any(mark in email for mark in cls._IGNORED_EMAIL_MARKS)
-        )[:6]
+        )
 
     @classmethod
     def is_email_address(cls, text: str) -> bool:
@@ -694,32 +716,6 @@ class HomePageFacts:
                 return edge.start()
         return len(html)
 
-    @classmethod
-    def contact_page_urls(cls, html: str, page_url: str, host: str) -> list[str]:
-        """
-        The links of a home page to its own contact and legal pages, where an email address is usually written.
-
-        Args:
-            html: The page's HTML.
-            page_url: The address the page was served from.
-            host: The site's host: a link leaving it is ignored.
-
-        Returns:
-            At most three addresses, contact pages first.
-        """
-        own_host: str = SiteAddress.bare_host(host)
-        found: list[str] = []
-        for href in re.findall(r'<a[^>]+href=["\']([^"\'#]+)["\']', html, flags=re.IGNORECASE):
-            if href.lower().startswith(("mailto:", "tel:", "javascript:")):
-                continue
-            if not any(word in href.lower() for word in cls._CONTACT_LINK_WORDS):
-                continue
-            absolute: str = urljoin(page_url, href)
-            if SiteAddress.bare_host(SiteAddress.host_of(absolute)) != own_host or absolute in found:
-                continue
-            found.append(absolute)
-        return sorted(found, key=lambda url: "contact" not in url.lower())[:3]
-
     @staticmethod
     def _generators(html: str) -> list[str]:
         """The contents of the page's ``generator`` meta tags, whichever attribute comes first."""
@@ -820,24 +816,29 @@ class SiteReader:
             return html, str(response.url)
         return None
 
-    async def read_emails_of_pages(self, urls: list[str]) -> list[str]:
+    async def read_page_html(self, url: str) -> str | None:
         """
-        Read a few pages of a site and return the email addresses they show.
+        One public page of a site, as a browser still shows it behind a bad certificate.
 
         Args:
-            urls: The pages to read (the site's own contact and legal pages).
+            url: The page's address.
 
         Returns:
-            The addresses found, in lower case.
+            The page's HTML, None when the page does not answer, answers an error or is not a web page.
         """
-        found: set[str] = set()
-        for url in urls:
+        try:
+            response, html, _ = await self._fetch(self._client_or_raise(verify=True), url)
+        except httpx.ConnectError as error:
+            if not self._is_certificate_error(error):
+                return None
             try:
-                _, html, _ = await self._fetch(self._client_or_raise(verify=True), url)
+                response, html, _ = await self._fetch(self._client_or_raise(verify=False), url)
             except httpx.HTTPError:
-                continue
-            found.update(HomePageFacts.emails_of(html, HomePageFacts.visible_text(html)))
-        return sorted(found)
+                return None
+        except httpx.HTTPError:
+            return None
+        is_web_page: bool = response.is_success and "html" in response.headers.get("content-type", "text/html")
+        return html if is_web_page else None
 
     async def _read_home_page(self, reading: SiteReading) -> None:
         """Fetch the home page in https, falling back to what a browser would still show, and read its facts."""

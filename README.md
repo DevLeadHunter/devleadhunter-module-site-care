@@ -47,7 +47,7 @@ Les données d'OpenStreetMap sont sous licence ODbL : l'écran crédite ses cont
 d'outre-mer ne sont pas proposés.
 
 Dans les deux cas, un site de réseau, une page Facebook ou un mini-site d'annuaire sont laissés de côté, et un site
-gardé sans adresse e-mail reçoit celle que montrent ses pages de contact et de mentions légales.
+gardé sans adresse e-mail reçoit celle de l'entreprise, cherchée sur ses pages (voir « L'adresse e-mail d'un site »).
 
 Une entreprise ne vit que dans le module (`site_care_sites`) jusqu'au premier message. À ce moment elle devient un
 prospect du cœur : par le chemin du cœur lui-même (« garder à la main » un candidat écarté) quand elle vient de la
@@ -61,7 +61,7 @@ au site, aucun dossier caché n'est demandé, aucune connexion n'est essayée. L
 l'internet public (`PublicOnlyAsyncTransport` du cœur). Douze points en sortent, en quatre familles : sécurité
 (cadenas, moteur PHP, logiciel du site, piratage), e-mails (adresse affichée, expéditeur reconnu, protection du nom),
 coordonnées (numéro de la fiche Google, numéro cliquable, année en bas de page), visibilité (lecture sur téléphone,
-présentation dans Google). « Chercher son email » lit en plus la page de contact et les mentions légales du site.
+présentation dans Google). La recherche d'une adresse e-mail ouvre quelques pages publiques de plus (voir plus bas).
 
 Un site trop lent à répondre est rangé « à revoir », jamais annoncé comme disparu.
 
@@ -79,6 +79,23 @@ rien de ce qui se lit là ne peut être reproché à l'entreprise.
 
 **Ce dépôt est public : aucun vrai site n'y est associé à ce qui a été vu chez lui.** Les tests n'utilisent que des
 noms et des domaines inventés ; aucun fichier de résultats réels n'est commité (`data/` est ignoré).
+
+### L'adresse e-mail d'un site
+
+Un site prend l'adresse que sa page d'accueil montre. Quand elle n'en montre pas, une même recherche
+(`SiteEmailFinder`) sert le site gardé par une recherche et « Chercher son email » d'une fiche : elle relit la page
+d'accueil, puis les pages de contact et de mentions légales qu'elle nomme (par leur adresse ou par les mots du lien),
+puis les adresses que ces pages ont d'habitude (`/contact`, `/mentions-legales`…). Des pages publiques seulement, lues
+l'une après l'autre, une minute au plus par site.
+
+Une adresse est lue même quand le site l'écrit pour échapper aux robots : « contact [at] domaine.fr », caractères
+codés, protection de Cloudflare, script qui l'écrit à l'affichage, données structurées de la page.
+
+Elle n'est gardée que si elle est celle de l'entreprise : sur le nom de domaine du site, sur un domaine du même nom
+(« atelier-morel.fr » pour « atelier-morel.com », tirets et ordre des mots à part), sur une messagerie publique
+(gmail, orange…), ou sur un domaine dont la page d'accueil renvoie vers le site. L'adresse de l'agence, de
+l'hébergeur ou d'un siège n'est jamais prise. Quand le site est désormais servi sous un autre nom (réseau,
+plateforme, nom de domaine repris), seule une adresse au nom du site est gardée.
 
 ## Contenu
 

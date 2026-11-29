@@ -43,6 +43,7 @@ from devleadhunter_site_care.services.open_map import (
 )
 from devleadhunter_site_care.services.owner_settings_service import OwnerSettings, owner_settings_service
 from devleadhunter_site_care.services.search_wording import SearchWording
+from devleadhunter_site_care.services.site_email_finder import BusinessEmail, SiteEmailFinder
 from devleadhunter_site_care.services.site_reader import SiteAddress, SiteReader, SiteReading
 from devleadhunter_site_care.services.site_service import SiteCareError, SiteCheck, site_service
 from devleadhunter_site_care.services.site_summary import SiteSummary
@@ -124,7 +125,7 @@ class CheckedSite:
         check: What the reading says.
         is_kept: Whether the search keeps the site.
         city: Its town, named from where it is when the source gave none.
-        contact_page_emails: The addresses its contact and legal pages show, read when nothing else gave one.
+        found_email: The business's address found on the pages of its site, looked for when nothing else gave one.
     """
 
     site: SiteToRead
@@ -132,7 +133,7 @@ class CheckedSite:
     check: SiteCheck
     is_kept: bool
     city: str | None
-    contact_page_emails: list[str]
+    found_email: str | None
 
 
 class SearchService:
@@ -429,9 +430,13 @@ class SearchService:
         """Read the sites of a pass and decide which the search keeps, with no database connection held."""
         gate: asyncio.Semaphore = asyncio.Semaphore(plan.sites_read_together)
         async with SiteReader() as reader:
+            email_finder: SiteEmailFinder = SiteEmailFinder(reader)
             checked_sites: list[CheckedSite] = list(
                 await asyncio.gather(
-                    *(self._check_site(reader, gate, site, settings, plan.keep_rule) for site in plan.sites)
+                    *(
+                        self._check_site(reader, email_finder, gate, site, settings, plan.keep_rule)
+                        for site in plan.sites
+                    )
                 )
             )
         # One at a time: geo.api.gouv.fr drops requests sent together.
@@ -440,12 +445,13 @@ class SearchService:
     async def _check_site(
         self,
         reader: SiteReader,
+        email_finder: SiteEmailFinder,
         gate: asyncio.Semaphore,
         site: SiteToRead,
         settings: OwnerSettings,
         keep_rule: KeepRule,
     ) -> CheckedSite:
-        """Read one site, check it, and look on its contact pages for an address when a kept site has none."""
+        """Read one site, check it, and look on its pages for the business's address when a kept site has none."""
         async with gate:
             reading: SiteReading = await reader.read(site.website)
         check: SiteCheck = await site_service.check_of(
@@ -454,17 +460,17 @@ class SearchService:
             google_listing_phone=site_service.google_listing_phone_of(site.phone, site.candidate_id),
         )
         is_kept: bool = self._is_kept(keep_rule, check.summary)
-        contact_page_emails: list[str] = []
+        found_email: str | None = None
         if is_kept and self._lacks_an_email(site, reading):
             async with gate:
-                contact_page_emails = await reader.read_emails_of_pages(reading.contact_page_urls)
+                found_email = await email_finder.find(site.website)
         return CheckedSite(
             site=site,
             reading=reading,
             check=check,
             is_kept=is_kept,
             city=site.city,
-            contact_page_emails=contact_page_emails,
+            found_email=found_email,
         )
 
     @staticmethod
@@ -477,9 +483,10 @@ class SearchService:
 
     @staticmethod
     def _lacks_an_email(site: SiteToRead, reading: SiteReading) -> bool:
-        """Whether a business has no address yet though its site has contact or legal pages to look on."""
-        has_an_email: bool = bool(site.email) or site_service.best_email(reading.emails, site.host) is not None
-        return not has_an_email and bool(reading.contact_page_urls)
+        """Whether neither a business's source nor its home page gave an address, on a site whose pages can be read."""
+        shown_email: str | None = BusinessEmail.among(reading.emails, site.host, reading.host_on_another_domain)
+        has_an_email: bool = bool(site.email) or shown_email is not None
+        return not has_an_email and reading.was_read
 
     @staticmethod
     def _is_kept(keep_rule: KeepRule, summary: SiteSummary) -> bool:
@@ -494,8 +501,7 @@ class SearchService:
         Store the sites a pass keeps, and close the search once it has what was asked.
 
         A search stopped while its sites were read stores nothing; once the count asked for is reached, the sites
-        left of the pass stay unread, for a later search. A site without an address takes the one its contact and
-        legal pages show.
+        left of the pass stay unread, for a later search. A site without an address takes the one found on its pages.
         """
         search: SiteCareSearch | None = db.get(SiteCareSearch, search_id)
         if search is None or search.status not in ACTIVE_SEARCH_STATUSES:
@@ -516,7 +522,7 @@ class SearchService:
             site: SiteCareSite = self._new_site(search, checked_site)
             db.add(site)
             site_service.apply_check(db, site, checked_site.reading, checked_site.check)
-            site_service.adopt_email(site, checked_site.contact_page_emails)
+            site_service.store_found_email(site, checked_site.found_email)
             search.imported_count += 1
         if search.imported_count >= search.requested_count:
             search.status = "completed"

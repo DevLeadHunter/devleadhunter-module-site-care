@@ -41,7 +41,8 @@ from devleadhunter_site_care.services.open_map import (
     OpenMapDirectory,
     TownLocator,
 )
-from devleadhunter_site_care.services.site_reader import SiteReading
+from devleadhunter_site_care.services.site_email_finder import SiteEmailFinder
+from devleadhunter_site_care.services.site_reader import SiteAddress, SiteReading
 from devleadhunter_site_care.services.wordpress_releases import WordPressReleases
 
 _SITE_CARE_MODULE: SiteCareModule = SiteCareModule()
@@ -151,6 +152,18 @@ def sender_configured(monkeypatch: pytest.MonkeyPatch, resend_payloads: list[dic
     )
     monkeypatch.setattr(send_service_module, "inbox_copy_address", lambda _identity: None)
     return resend_payloads
+
+
+@pytest.fixture
+def emails_found_on_sites(monkeypatch: pytest.MonkeyPatch) -> dict[str, str]:
+    """The address the search of a site's pages finds for its business, by host; a host missing here gives none."""
+    found_by_host: dict[str, str] = {}
+
+    async def find(_self: SiteEmailFinder, website: str) -> str | None:
+        return found_by_host.get(SiteAddress.bare_host(SiteAddress.host_of(website)))
+
+    monkeypatch.setattr(SiteEmailFinder, "find", find)
+    return found_by_host
 
 
 def reading_of(host: str = "jardins-guillot.test", **facts: Any) -> SiteReading:

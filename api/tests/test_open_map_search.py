@@ -45,19 +45,7 @@ def _plumber(name: str, host: str, **tags: str) -> dict[str, str]:
 
 
 @pytest.fixture
-def contact_page_emails(monkeypatch: pytest.MonkeyPatch) -> dict[str, list[str]]:
-    """The addresses a contact or legal page shows, by page address; a page missing here shows none."""
-    emails_by_page: dict[str, list[str]] = {}
-
-    async def read_emails_of_pages(_self: SiteReader, urls: list[str]) -> list[str]:
-        return [email for url in urls for email in emails_by_page.get(url, [])]
-
-    monkeypatch.setattr(SiteReader, "read_emails_of_pages", read_emails_of_pages)
-    return emails_by_page
-
-
-@pytest.fixture
-def readings(monkeypatch: pytest.MonkeyPatch, contact_page_emails: dict[str, list[str]]) -> dict[str, SiteReading]:
+def readings(monkeypatch: pytest.MonkeyPatch, emails_found_on_sites: dict[str, str]) -> dict[str, SiteReading]:
     """What each site answers when it is read; a host missing here is a healthy site."""
     by_host: dict[str, SiteReading] = {}
 
@@ -226,28 +214,59 @@ class TestOpenMapSearch:
             ("plomberie-imbert.test", False),
         ]
 
-    def test_a_kept_site_without_an_address_takes_the_one_of_its_contact_page(
+    def test_a_kept_site_without_an_address_takes_the_one_found_on_its_pages(
         self,
         client: TestClient,
         auth_headers: dict[str, str],
         open_map_answers: dict[str, str],
         readings: dict[str, SiteReading],
-        contact_page_emails: dict[str, list[str]],
+        emails_found_on_sites: dict[str, str],
     ) -> None:
         open_map_answers["35"] = _answer(
             _plumber("Plomberie Guillot", "plomberie-guillot.test"),
             _plumber("Plomberie Imbert", "plomberie-imbert.test"),
         )
         for host in ("plomberie-guillot.test", "plomberie-imbert.test"):
-            contact_page: str = f"https://www.{host}/contact"
-            readings[host] = reading_of(host, emails=[], contact_page_urls=[contact_page])
-            contact_page_emails[contact_page] = [f"contact@{host}"]
+            readings[host] = reading_of(host, emails=[])
+            emails_found_on_sites[host] = f"contact@{host}"
         readings["plomberie-guillot.test"].powered_by = "PHP/7.4.33"
 
         _run_search(client, auth_headers, departments=["35"], keep_rule="security", count=50)
         [site] = client.get(f"{_SITES}?tab=all", headers=auth_headers).json()["sites"]
 
         assert (site["business_name"], site["email"]) == ("Plomberie Guillot", "contact@plomberie-guillot.test")
+
+    def test_a_public_mailbox_shown_where_a_site_now_leads_under_another_name_is_not_taken(
+        self,
+        client: TestClient,
+        auth_headers: dict[str, str],
+        open_map_answers: dict[str, str],
+        readings: dict[str, SiteReading],
+    ) -> None:
+        open_map_answers["35"] = _answer(
+            _plumber("Plomberie Guillot", "plomberie-guillot.test"),
+            _plumber("Plomberie Imbert", "plomberie-imbert.test"),
+        )
+        readings["plomberie-guillot.test"] = reading_of(
+            "plomberie-guillot.test",
+            powered_by="PHP/7.4.33",
+            emails=["une.autre.agence@orange.fr"],
+            host_on_another_domain="reseau-plomberie.test",
+        )
+        readings["plomberie-imbert.test"] = reading_of(
+            "plomberie-imbert.test",
+            powered_by="PHP/7.4.33",
+            emails=["plomberie.imbert@orange.fr"],
+            host_on_another_domain="plomberieimbert.test",
+        )
+
+        _run_search(client, auth_headers, departments=["35"], keep_rule="security", count=50)
+        sites = client.get(f"{_SITES}?tab=all", headers=auth_headers).json()["sites"]
+
+        assert {site["business_name"]: site["email"] for site in sites} == {
+            "Plomberie Guillot": None,
+            "Plomberie Imbert": "plomberie.imbert@orange.fr",
+        }
 
     def test_a_town_the_list_of_communes_did_not_give_is_caught_up_later(
         self,
