@@ -148,6 +148,7 @@ type SiteDetail = {
   page_url: string | null
   can_send: boolean
   send_refusal: string | null // pourquoi l'envoi est refusé, en clair
+  scheduled_message_label: string | null // quand part le premier message programmé (« lundi 30 novembre à 9 h »)
   sent_messages: {
     kind: 'first' | 'report'
     kind_label: string
@@ -211,6 +212,7 @@ type SiteDetail = {
   "page_url": "https://demo.dibodev.fr/bilan/jardins-guillot",
   "can_send": false,
   "send_refusal": "Déjà écrit le 9 novembre.",
+  "scheduled_message_label": null,
   "sent_messages": [
     { "kind": "first", "kind_label": "Premier message", "subject": "La version de PHP de votre site", "sent_at": "2026-11-09T09:20:00", "status_label": "Ouvert" }
   ],
@@ -233,7 +235,9 @@ type SiteDetail = {
 | `PATCH /site-care/sites/{id}` | `{ "email": "contact@exemple.fr" }` (une adresse vide retire celle du site) | `SiteDetail` |
 | `POST /site-care/sites/{id}/find-email` | | `SiteDetail` (son `email` est rempli quand une adresse est trouvée) |
 | `POST /site-care/sites/{id}/recheck` | | `SiteDetail` |
-| `POST /site-care/sites/{id}/send` | `{ "with_page_link": false }` | `SiteDetail` ; 409 avec la raison en `detail` quand l'envoi est refusé |
+| `POST /site-care/sites/{id}/send` | `SiteSendBody` : le message du module, ou un mail relu ailleurs (`subject` et `body`), maintenant ou à `send_at` | `SiteDetail` ; 409 avec la raison en `detail` quand l'envoi est refusé (dont « Un mail est programmé pour … ») |
+| `DELETE /site-care/sites/{id}/scheduled-email` | | `SiteDetail` (le message est de nouveau à écrire) ; 409 quand aucun mail n'attend de partir |
+| `POST /site-care/sites/{id}/email-draft/stream` | `SiteEmailDraftBody` : `{}` pour le premier mail, ou la remarque sur le précédent pour en écrire un autre | `text/event-stream` : `recipient` (`SiteEmailDraftRecipient`), des `progress` (`SiteEmailDraftProgress`), puis `draft` (`SiteEmailDraft`) ou `failure` (`SiteEmailDraftFailure`) ; 409 quand aucun mail ne peut partir |
 | `DELETE /site-care/sites/{id}` | | 204 (le site sort de la liste) |
 
 ```ts
@@ -262,14 +266,64 @@ type SiteListResponse = {
 }
 ```
 
+```ts
+type SiteSendBody = {
+  with_page_link?: boolean // false par défaut
+  subject?: string | null // 1 à 300 caractères ; absent : le message du module
+  body?: string | null // 1 à 5000 caractères, paragraphes séparés par une ligne vide
+  send_at?: string | null // UTC sans `Z` ; absent : envoi immédiat
+}
+
+type SiteEmailDraftBody = {
+  feedback?: string | null // 1 à 500 caractères ; absent : premier mail
+  previous_subject?: string
+  previous_body?: string
+}
+
+type SiteEmailDraftRecipient = { recipient_email: string; recipient_name: string; signature_name: string | null }
+type SiteEmailDraftProgress = { subject: string; body: string } // le mail écrit jusque-là
+type SiteEmailDraft = { subject: string; body: string; is_written_by_model: boolean } // false : message du module
+type SiteEmailDraftFailure = { detail: string }
+```
+
+```json
+{
+  "subject": "La version de PHP de votre site",
+  "body": "Bonjour,\n\nLe site de Jardins Guillot tourne avec PHP 7.4, sans correctif de sécurité depuis 2022. La correction coûte 190 €.\n\nBonne journée,",
+  "send_at": "2026-11-30T08:00:00"
+}
+```
+
+```text
+event: recipient
+data: {"recipient_email":"contact@jardins-guillot.example","recipient_name":"Jardins Guillot","signature_name":"Signature principale"}
+
+event: progress
+data: {"subject":"La version de PHP de votre site","body":"Bonjour,"}
+
+event: draft
+data: {"subject":"La version de PHP de votre site","body":"Bonjour,\n\nLe site de Jardins Guillot tourne avec PHP 7.4, sans correctif de sécurité depuis 2022. La correction coûte 190 €.\n\nBonne journée,","is_written_by_model":true}
+```
+
 ### Assistant
 
 | Méthode et chemin | Corps ou paramètres | Réponse |
 | --- | --- | --- |
 | `GET /site-care/assistant` | | `AssistantHome` : la phrase sous « Assistant » et les questions proposées |
-| `POST /site-care/assistant/questions` | `{ "question": "Les sites piratés à contacter", "history": [{ "question", "answer", "context" }] }` (question de 1 à 500 caractères, douze échanges passés au plus) | `SiteCareAssistantAnswer` : la réponse (`text`), les sites trouvés (`cards`, des `SiteListItem`), un graphique (`chart`) ou l'encadré à regarder d'abord (`highlight`), les questions pour continuer (`next_questions`) et `context`, le résumé de ce qui a été lu, que la page renvoie tel quel dans `history` |
+| `POST /site-care/assistant/questions` | `{ "question": "Les sites piratés à contacter", "history": [{ "question", "answer", "context" }] }` (question de 1 à 500 caractères, douze échanges passés au plus) | `SiteCareAssistantAnswer` : la réponse (`text`), les sites trouvés (`cards`, des `SiteListItem`), un graphique (`chart`) ou l'encadré à regarder d'abord (`highlight`), les mails à relire (`email_review`, un `AssistantEmailReview` ou `null`), les questions pour continuer (`next_questions`) et `context`, le résumé de ce qui a été lu, que la page renvoie tel quel dans `history` |
 
-Claude tient la conversation et choisit parmi six outils qui lisent la base : chercher des sites, les répartir, le suivi des messages, la fiche d'un site, la veille, les clients en suivi. Il écrit la phrase ; les sites, le graphique et l'encadré viennent des outils, jamais du modèle, et une réponse qui cite un nombre qu'aucun outil n'a donné est redemandée puis remplacée. Sans clé `ANTHROPIC_API_KEY`, ou si Claude ne répond pas, les mots de la question choisissent un seul outil.
+```ts
+type AssistantEmailReview = {
+  label: string // « 2 mails »
+  record_ids: number[] // les `id` des sites, dans l'ordre de la relecture
+}
+```
+
+```json
+{ "label": "2 mails", "record_ids": [12, 31] }
+```
+
+Claude tient la conversation et choisit parmi sept outils : chercher des sites, préparer leurs mails, les répartir, le suivi des messages, la fiche d'un site, la veille, les clients en suivi. « Préparer les mails » garde jusqu'à dix sites à qui un premier mail peut partir et rend `email_review` : la page fait écrire chaque mail par le cœur (`email-draft/stream`), le montre un par un pour qu'il soit validé ou réécrit d'après une remarque, puis l'envoie, maintenant ou programmé. Une réponse qui montre des sites à contacter propose d'abord « Écrire les mails personnalisés de ces sites ». Il écrit la phrase ; les sites, le graphique et l'encadré viennent des outils, jamais du modèle, et une réponse qui cite un nombre qu'aucun outil n'a donné est redemandée puis remplacée. Sans clé `ANTHROPIC_API_KEY`, ou si Claude ne répond pas, les mots de la question choisissent un seul outil.
 
 ### Nouvelle recherche
 

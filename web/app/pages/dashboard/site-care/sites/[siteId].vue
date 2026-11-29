@@ -121,6 +121,18 @@
         <div class="flex flex-col gap-2.5">
           <template v-if="step === 'finding'">
             <SiteCareButton
+              v-if="site.scheduled_message_label !== null"
+              variant="secondary"
+              size="large"
+              class="w-full"
+              leading-icon="i-lucide-x"
+              :is-disabled="pendingAction !== null"
+              :is-loading="pendingAction === 'cancel-scheduled-message'"
+              @click="cancelScheduledMessage"
+            >
+              Annuler l’envoi programmé
+            </SiteCareButton>
+            <SiteCareButton
               v-if="canWrite"
               size="large"
               class="w-full"
@@ -600,6 +612,22 @@ async function sendMessage(): Promise<void> {
   )
   if (outcome.updatedSite !== null) {
     goToStep('sent')
+  }
+  actionFailureMessage.value = outcome.failureMessage
+}
+
+/**
+ * Call off the first message planned for the site; its message can then be written again.
+ * @returns A promise resolved once the message is called off, or the failure is shown.
+ */
+async function cancelScheduledMessage(): Promise<void> {
+  const outcome: SiteCareSiteActionOutcome = await runSiteAction(
+    'cancel-scheduled-message',
+    (actedSiteId: number): Promise<SiteCareSiteDetail> => SiteCareService.cancelScheduledMessage(actedSiteId),
+    'L’envoi programmé n’a pas pu être annulé.',
+  )
+  if (outcome.updatedSite !== null) {
+    toast.success('Envoi programmé annulé.')
   }
   actionFailureMessage.value = outcome.failureMessage
 }

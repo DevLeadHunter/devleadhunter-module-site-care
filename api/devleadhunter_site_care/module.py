@@ -14,7 +14,7 @@ from typing import TYPE_CHECKING, ClassVar
 from sqlalchemy import select
 
 from core.clock import naive_utc_now
-from core.product_modules.contract import BackgroundLoop, ProductModule
+from core.product_modules.contract import BackgroundLoop, ModuleEmailRefusal, ProductModule
 from services.notification_service import notification_service
 
 from devleadhunter_site_care import MODULE_KEY, MODULE_LABEL, NOTIFICATION_TAG
@@ -29,6 +29,8 @@ from devleadhunter_site_care.routes import (
     watch,
 )
 from devleadhunter_site_care.services.notification_cases import site_notification_cases
+from devleadhunter_site_care.services.send_service import send_service
+from devleadhunter_site_care.services.site_service import SiteCareError
 from devleadhunter_site_care.services.worker import site_care_worker
 
 if TYPE_CHECKING:
@@ -182,6 +184,32 @@ class SiteCareModule(ProductModule):
             What left.
         """
         return await site_notification_cases.send(db, notification, case_key, subject=subject, body=body)
+
+    async def send_scheduled_email(self, db: Session, *, user_id: int, record_key: str, subject: str, body: str) -> str:
+        """
+        Send the first message of a site the owner planned for later, now that its time has come.
+
+        Args:
+            db: Active database session.
+            user_id: The owner.
+            record_key: The site's id.
+            subject: The subject the owner validated.
+            body: The text the owner validated, paragraphs separated by a blank line.
+
+        Returns:
+            What left, in French.
+
+        Raises:
+            ModuleEmailRefusal: The message cannot leave; the reason is in French.
+        """
+        if not record_key.isdigit():
+            raise ModuleEmailRefusal("Ce mail ne correspond à aucun site.")
+        try:
+            return await send_service.send_planned_first_message(
+                db, user_id=user_id, site_id=int(record_key), subject=subject, body=body
+            )
+        except SiteCareError as error:
+            raise ModuleEmailRefusal(str(error)) from error
 
     async def handle_demo_beacon(self, db: Session, payload: DemoEventIn) -> None:
         """

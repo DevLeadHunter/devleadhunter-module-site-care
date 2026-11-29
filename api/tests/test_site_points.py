@@ -9,7 +9,7 @@ from conftest import CHECK_DAY, reading_of
 
 from devleadhunter_site_care.catalog import AddressDoubt, IssueKind, PointKey, PointState, SiteStatus, WritingTrigger
 from devleadhunter_site_care.services.site_points import SitePoint, SitePointReader
-from devleadhunter_site_care.services.site_reader import HomePageFacts, SiteAddress, SiteReading
+from devleadhunter_site_care.services.site_reader import HiddenGamblingLink, HomePageFacts, SiteAddress, SiteReading
 from devleadhunter_site_care.services.site_summary import SiteSummarizer, SiteSummary, WritingRules
 
 
@@ -158,6 +158,30 @@ class TestHackedPage:
         self, html: str, expected_word: str | None
     ) -> None:
         assert HomePageFacts.hidden_gambling_word(html, "garage-fabre.test") == expected_word
+
+    def test_a_hidden_link_is_kept_with_its_words_and_where_it_leads(self) -> None:
+        html = (
+            '<a href="https://jeux.example/">casino en ligne</a>'
+            '<div style="position:absolute; left:-8000px">'
+            '<a href="https://x.com/FCLaliMusicaCH" title="bahis siteleri">bahis  siteleri</a>'
+            '<a href="https://x.com/FCLaliMusicaCH/">bahis siteleri</a>'
+            '<a href="https://casino.example/">best online casino &amp; slots</a></div>'
+        )
+
+        hidden_links = HomePageFacts.hidden_gambling_links(html, "velo.test")
+
+        assert hidden_links == [
+            HiddenGamblingLink(words="bahis siteleri", address="x.com/FCLaliMusicaCH"),
+            HiddenGamblingLink(words="best online casino & slots", address="casino.example"),
+        ]
+
+    def test_the_hidden_links_come_back_from_a_stored_reading(self) -> None:
+        reading = reading_of("velo.test")
+        reading.hidden_gambling_links = [HiddenGamblingLink(words="bahis siteleri", address="x.com/compte")]
+
+        stored_back = SiteReading.from_json(reading.to_json())
+
+        assert stored_back.hidden_gambling_links == reading.hidden_gambling_links
 
     def test_a_link_in_a_block_pushed_off_the_screen_is_hidden(self) -> None:
         html = (

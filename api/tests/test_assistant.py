@@ -116,6 +116,22 @@ def test_the_words_alone_tell_a_count_the_replies_and_the_watch() -> None:
     assert AssistantService.tool_call_of_words("Quoi de neuf dans la veille ?")[0] == "veille"
 
 
+def test_the_words_alone_ask_for_the_emails_before_the_kind_of_issue_mail() -> None:
+    assert AssistantService.tool_call_of_words(AssistantService.WRITE_EMAILS_QUESTION) == ("preparer_mails", {})
+    assert AssistantService.tool_call_of_words("Les sites dont les e-mails sont mal réglés")[0] == "chercher_sites"
+
+
+def test_sites_to_contact_offer_to_write_their_emails_once(db: Session, owner: User) -> None:
+    _site(db, owner, host="pirate.test", kinds=(IssueKind.HACK,))
+    cards: list[SiteListItem] = [
+        card for card in _run(db, owner, "chercher_sites", {}).cards if isinstance(card, SiteListItem)
+    ]
+
+    questions = AssistantService()._next_questions(["Prépare les mails de ces sites", "Ouvrir sa fiche"], cards)
+
+    assert questions == [AssistantService.WRITE_EMAILS_QUESTION, "Ouvrir sa fiche"]
+
+
 def test_a_search_drops_the_arguments_it_does_not_know(db: Session, owner: User) -> None:
     _site(db, owner, host="mails.test", kinds=(IssueKind.MAIL,))
 
@@ -207,7 +223,7 @@ class TestAnswers:
 
         assert answer["text"] == "Un seul site à Vitré, et il est piraté."
         assert [card["domain"] for card in answer["cards"]] == ["pirate.test"]
-        assert answer["next_questions"] == ["Ouvrir sa fiche"]
+        assert answer["next_questions"] == [AssistantService.WRITE_EMAILS_QUESTION, "Ouvrir sa fiche"]
         assert received[0]["messages"][0]["content"] == "Les sites à contacter"
 
     def test_a_search_keeps_the_sites_of_its_kind(

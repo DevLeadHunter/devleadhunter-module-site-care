@@ -64,6 +64,21 @@ class OutgoingMessage:
     subject: str
     paragraphs: list[str] = field(default_factory=list)
 
+    @classmethod
+    def of_text(cls, subject: str, text: str) -> OutgoingMessage:
+        """
+        A message given as a subject and a text, as the module sends it.
+
+        Args:
+            subject: Its subject.
+            text: Its text, paragraphs separated by a blank line.
+
+        Returns:
+            The message, its paragraphs trimmed and the empty ones left out.
+        """
+        paragraphs: list[str] = [paragraph.strip() for paragraph in re.split(r"\n\s*\n", text) if paragraph.strip()]
+        return cls(subject=subject.strip(), paragraphs=paragraphs)
+
     @property
     def body_html(self) -> str:
         """The paragraphs as the HTML body of an email, addresses turned into links."""

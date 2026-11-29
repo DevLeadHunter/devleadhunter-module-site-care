@@ -26,10 +26,7 @@ from core.product_modules.notification_detail import (
     NotificationLink,
     NotificationProblemView,
     NotificationTag,
-    ProspectEmailBrief,
-    ProspectEmailSender,
     StoredNotification,
-    WrittenProspectEmail,
 )
 
 from devleadhunter_site_care.catalog import KIND_LABELS, KIND_TONES, POINT_BY_KEY, IssueKind, PointKey
@@ -37,12 +34,14 @@ from devleadhunter_site_care.models.site import SiteCareSite
 from devleadhunter_site_care.services.hidden_links_page import hidden_links_page
 from devleadhunter_site_care.services.owner_settings_service import OwnerSettings, owner_settings_service
 from devleadhunter_site_care.services.send_service import send_service
+from devleadhunter_site_care.services.site_email_requests import SiteEmailRequest, site_email_requests
 from devleadhunter_site_care.services.site_message import Money, OutgoingMessage
 from devleadhunter_site_care.services.site_points import FrenchDates, SitePoint
+from devleadhunter_site_care.services.site_reader import HiddenGamblingLink, SiteReading
 from devleadhunter_site_care.services.site_service import SiteCareError, site_service
 from devleadhunter_site_care.services.site_summary import SiteSummary
 from devleadhunter_site_care.services.site_views import site_views
-from devleadhunter_site_care.services.site_wording import LeadWording, LeadWordings
+from devleadhunter_site_care.services.site_wording import LeadWordings
 
 
 class NotificationKind:
@@ -141,64 +140,16 @@ class SiteNotificationCases:
         notified: _NotifiedSite = self._notified_site_or_refuse(db, notification, case_key)
         site: SiteCareSite = notified.site
         settings: OwnerSettings = owner_settings_service.get(db, site.user_id)
-        refusal: str | None = self._refusal_of(db, site, settings)
-        if refusal is not None or not site.email:
-            raise NotificationActionError(refusal or "Pas d’adresse e-mail pour ce prospect.")
         summary: SiteSummary = site_service.summary_of(site, settings.writing_rules)
-        point: SitePoint | None = self._notified_point(notified, summary, notification) or summary.lead
-        fallback_message: OutgoingMessage | None = send_service.writer_for(site, settings).first_message(
-            with_page_link=True
-        )
-        if point is None or fallback_message is None:
-            raise NotificationActionError("Rien à écrire pour ce site.")
-        outdated_software: SitePoint | None = summary.outdated_software if point.key == PointKey.HACKED else None
-        wording: LeadWording = LeadWordings.of(point, site.host, outdated_software=outdated_software)
-        price_cents: int | None = settings.price_of(POINT_BY_KEY[point.key].correction)
-        presenter = settings.presenter
-        software_update_instructions: list[str] = []
-        if outdated_software is not None:
-            software_update_instructions.append(
-                "Dis que la mise à jour fait partie de la correction : c’est elle qui referme la porte au pirate."
+        try:
+            request: SiteEmailRequest = site_email_requests.of(
+                db, site, settings, point=self._notified_point(notified, summary, notification)
             )
-        brief: ProspectEmailBrief = ProspectEmailBrief(
-            purpose="Prévenir l’entreprise d’un problème vu sur son site et proposer de le corriger.",
-            recipient_name=site.business_name,
-            sender=ProspectEmailSender(
-                name=presenter.name or "Le propriétaire du compte",
-                presentation=presenter.role or "je m’occupe de sites internet",
-                website=presenter.site_url or None,
-            ),
-            facts=[
-                f"Entreprise : {site.business_name}"
-                + (f", {site_views.trade_label_of(site).lower()}" if site.trade else "")
-                + (f" à {site.city}" if site.city else ""),
-                f"Son site : {site.host}",
-                f"Ce qui a été vu sur son site, en le regardant comme un visiteur : {point.fact}",
-                f"Ce que cela veut dire : {wording.seen_rest}",
-                *(f"Ce que cela change pour lui : {change}" for change in wording.changes),
-                *self._outdated_software_facts(outdated_software, site.host),
-                f"Ce que tu fais pour lui : {wording.offer_label}",
-            ],
-            instructions=[
-                "Dis ce qui a été vu en une phrase simple, puis ce que cela risque de lui coûter s’il ne fait rien, "
-                "avec ce que les faits en disent.",
-                "Dis ce que tu fais pour lui et ce qu’il y gagne. S’il a déjà quelqu’un pour son site, il peut lui "
-                "transmettre ce mail.",
-                "Donne la page préparée pour lui, où tout est expliqué avec la façon de le vérifier lui-même, en "
-                "recopiant son adresse telle quelle.",
-                "Juste avant « Bonne journée, », la phrase pour dire non.",
-            ]
-            + software_update_instructions
-            + ([] if price_cents is not None else ["Dis que tu donnes le prix de la correction avant de commencer."]),
-            offer=(
-                f"La correction coûte {Money.euros(price_cents)}, une seule fois, payée après la correction."
-                if price_cents is not None
-                else None
-            ),
-            link_url=send_service.page_url(site),
-            fallback=WrittenProspectEmail(subject=fallback_message.subject, paragraphs=fallback_message.paragraphs),
+        except SiteCareError as error:
+            raise NotificationActionError(str(error)) from error
+        return NotificationEmailRequest(
+            recipient_email=request.recipient_email, recipient_name=request.recipient_name, brief=request.brief
         )
-        return NotificationEmailRequest(recipient_email=site.email, recipient_name=site.business_name, brief=brief)
 
     async def send(
         self, db: Session, notification: StoredNotification, case_key: str, *, subject: str, body: str
@@ -222,7 +173,6 @@ class SiteNotificationCases:
         notified: _NotifiedSite = self._notified_site_or_refuse(db, notification, case_key)
         site: SiteCareSite = notified.site
         settings: OwnerSettings = owner_settings_service.get(db, site.user_id)
-        paragraphs: list[str] = [paragraph.strip() for paragraph in re.split(r"\n\s*\n", body) if paragraph.strip()]
         page_url: str = send_service.page_url(site)
         try:
             await send_service.send_first_message(
@@ -230,7 +180,7 @@ class SiteNotificationCases:
                 site,
                 settings,
                 with_page_link=page_url in body,
-                message=OutgoingMessage(subject=subject, paragraphs=paragraphs),
+                message=OutgoingMessage.of_text(subject, body),
             )
         except SiteCareError as error:
             raise NotificationActionError(str(error)) from error
@@ -358,19 +308,18 @@ class SiteNotificationCases:
 
     @staticmethod
     def _evidence_of(site: SiteCareSite, point: SitePoint | None) -> list[NotificationEvidence]:
-        """What proves the case: the gambling sites the page links to in hiding, and how to check it oneself."""
+        """What proves the case: the gambling links the home page hides, with their words, and how to check it."""
         evidence: list[NotificationEvidence] = []
-        if point is not None and point.key == PointKey.HACKED:
-            reading: dict[str, Any] = site.reading or {}
-            hosts: object = reading.get("gambling_links")
-            linked_hosts: list[str] = (
-                [str(host) for host in hosts if isinstance(host, str)] if isinstance(hosts, list) else []
-            )  # pyright: ignore[reportUnknownVariableType]
-            if linked_hosts:
+        if point is not None and point.key == PointKey.HACKED and site.reading:
+            hidden_links: list[HiddenGamblingLink] = SiteReading.from_json(site.reading).hidden_gambling_links
+            if hidden_links:
                 evidence.append(
                     NotificationEvidence(
-                        title="Sites de jeux d’argent vers lesquels sa page d’accueil pointe en cachette",
-                        items=linked_hosts,
+                        title="Liens de jeux d’argent cachés dans sa page d’accueil",
+                        items=[
+                            f"« {link.words} » → {link.address}" if link.words else link.address
+                            for link in hidden_links
+                        ],
                     )
                 )
         if point is not None and point.kind is not None:
@@ -380,14 +329,6 @@ class SiteNotificationCases:
                 )
             )
         return evidence
-
-    @staticmethod
-    def _outdated_software_facts(outdated_software: SitePoint | None, host: str) -> list[str]:
-        """What the brief tells of a hacked site's software left without security fixes, the likely way in."""
-        if outdated_software is None:
-            return []
-        risk: str = LeadWordings.of(outdated_software, host).changes[0]
-        return [f"Autre point relevé sur son site, lié au piratage : {outdated_software.fact} {risk}"]
 
     def _problem_view_of(self, point: SitePoint | None) -> NotificationProblemView | None:
         """What the core photographs to show the case's problem: the hidden casino links of a hacked site."""
@@ -403,14 +344,9 @@ class SiteNotificationCases:
                 sent_label=f"Message envoyé le {FrenchDates.day(site.written_at.date())}"
                 + (f" à {site.email}" if site.email else ""),
             )
-        return NotificationEmailAction(recipient_email=site.email, refusal=self._refusal_of(db, site, settings))
-
-    @staticmethod
-    def _refusal_of(db: Session, site: SiteCareSite, settings: OwnerSettings) -> str | None:
-        """Why the first message cannot leave, None when it can."""
-        if site.archived_at is not None:
-            return "Ce site a été retiré de vos prospects."
-        return send_service.first_message_refusal(db, site, settings)
+        return NotificationEmailAction(
+            recipient_email=site.email, refusal=site_email_requests.refusal_of(db, site, settings)
+        )
 
 
 site_notification_cases = SiteNotificationCases()

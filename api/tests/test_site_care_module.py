@@ -16,22 +16,32 @@ from sqlalchemy import create_engine, select, text
 from sqlalchemy.orm import Session
 
 from core.clock import naive_utc_now
-from core.product_modules.contract import ENTRY_POINT_GROUP
+from core.product_modules.contract import ENTRY_POINT_GROUP, ModuleEmailRefusal
+from core.product_modules.notification_detail import ProspectEmailBrief, WrittenProspectEmail
 from enums.prospect_search import CandidateRejectReason, CandidateStatus
 from migrations.run_migrations import _all_migrations
 from models.email_log import EmailLog
 from models.prospect_db import ProspectDB
 from models.prospect_search import ProspectSearch
 from models.prospect_search_candidate import ProspectSearchCandidate
+from models.scheduled_email import ScheduledEmail
 from models.user import User
 from schemas.notification import DemoEventIn
+from services.module_assistant_engine import ModuleAssistantEngine
 from services.product_module_service import product_module_service
+from services.prospect_email_writer import (
+    ProspectEmailProgress,
+    ProspectEmailProgressListener,
+    ProspectEmailWriter,
+    ProspectEmailWriting,
+)
 
 from devleadhunter_site_care.migrations import add_site_care_page_last_opened_at
 from devleadhunter_site_care.models.site import SiteCareSite
 from devleadhunter_site_care.models.watch_event import SiteCareWatchEvent
 from devleadhunter_site_care.module import SiteCareModule
 from devleadhunter_site_care.services import owner_settings_service as owner_settings_service_module
+from devleadhunter_site_care.services.assistant_service import AssistantService
 from devleadhunter_site_care.services.search_service import search_service
 from devleadhunter_site_care.services.site_reader import SiteReader, SiteReading
 from devleadhunter_site_care.services.watch_service import watch_service
@@ -361,6 +371,135 @@ class TestSheet:
 
         assert client.get(f"{_SITES}/{site_to_write['id']}", headers=stranger).status_code == 404
         assert client.get(_SITES, params={"tab": "all"}, headers=stranger).json()["counts"]["total"] == 0
+
+
+@pytest.mark.usefixtures("site_care_module_switched_on", "background_sessions")
+class TestEmailsReadAgainInTheAssistant:
+    @pytest.fixture
+    def written_briefs(self, monkeypatch: pytest.MonkeyPatch) -> list[ProspectEmailBrief]:
+        """The core's writer streams an email in one step then hands it; the briefs it was given are returned."""
+        briefs: list[ProspectEmailBrief] = []
+
+        async def write(
+            _self: ProspectEmailWriter,
+            brief: ProspectEmailBrief,
+            on_progress: ProspectEmailProgressListener | None = None,
+        ) -> ProspectEmailWriting:
+            briefs.append(brief)
+            if on_progress is not None:
+                await on_progress(ProspectEmailProgress(subject="Votre site", body="Bonjour,"))
+            return ProspectEmailWriting(
+                email=WrittenProspectEmail(subject="Votre site", paragraphs=["Bonjour,", "Texte.", "Bonne journée,"]),
+                is_written_by_model=True,
+            )
+
+        monkeypatch.setattr(ProspectEmailWriter, "write", write)
+        return briefs
+
+    def test_the_email_streams_and_a_remark_is_handed_to_the_writer(
+        self,
+        client: TestClient,
+        auth_headers: dict[str, str],
+        site_to_write: dict[str, Any],
+        written_briefs: list[ProspectEmailBrief],
+    ) -> None:
+        stream_path: str = f"{_SITES}/{site_to_write['id']}/email-draft/stream"
+
+        first = client.post(stream_path, json={}, headers=auth_headers)
+        rewritten = client.post(
+            stream_path,
+            json={"feedback": "Trop long", "previous_subject": "Votre site", "previous_body": "Bonjour,"},
+            headers=auth_headers,
+        )
+
+        event_names: list[str] = [line[7:] for line in first.text.splitlines() if line.startswith("event: ")]
+        assert (first.status_code, first.headers["content-type"].split(";")[0]) == (200, "text/event-stream")
+        assert event_names == ["recipient", "progress", "draft"]
+        assert '"recipient_email":"contact@jardins-guillot.test"' in first.text
+        assert rewritten.status_code == 200
+        assert not any("Trop long" in instruction for instruction in written_briefs[0].instructions)
+        assert any("Trop long" in instruction for instruction in written_briefs[1].instructions)
+
+    def test_an_email_read_again_leaves_as_it_was_kept(
+        self,
+        client: TestClient,
+        auth_headers: dict[str, str],
+        site_to_write: dict[str, Any],
+        sender_configured: list[dict[str, Any]],
+    ) -> None:
+        body: str = f"Bonjour,\n\nTout est sur {site_to_write['page_url']}\n\nBonne journée,"
+
+        sent = client.post(
+            f"{_SITES}/{site_to_write['id']}/send",
+            json={"subject": "Objet relu", "body": body},
+            headers=auth_headers,
+        )
+
+        assert sent.status_code == 200, sent.text
+        assert sender_configured[0]["subject"] == "Objet relu"
+        assert "Tout est sur" in sender_configured[0]["html_body"]
+        assert sent.json()["tab"] == "written"
+
+    def test_a_planned_email_blocks_another_send_until_it_is_called_off(
+        self,
+        client: TestClient,
+        auth_headers: dict[str, str],
+        db: Session,
+        site_to_write: dict[str, Any],
+        sender_configured: list[dict[str, Any]],
+    ) -> None:
+        site_path: str = f"{_SITES}/{site_to_write['id']}"
+        send_at: str = (naive_utc_now() + timedelta(hours=9)).isoformat()
+
+        planned = client.post(
+            f"{site_path}/send",
+            json={"subject": "Objet relu", "body": "Bonjour,\n\nTexte.", "send_at": send_at},
+            headers=auth_headers,
+        ).json()
+        again = client.post(f"{site_path}/send", json={}, headers=auth_headers)
+        cancelled = client.delete(f"{site_path}/scheduled-email", headers=auth_headers).json()
+
+        assert planned["scheduled_message_label"] is not None
+        assert (planned["can_send"], planned["send_refusal"].startswith("Un mail est programmé pour ")) == (False, True)
+        assert again.status_code == 409 and sender_configured == []
+        assert (cancelled["scheduled_message_label"], cancelled["can_send"]) == (None, True)
+        assert db.query(ScheduledEmail).one().status == "cancelled"
+
+    def test_a_planned_email_leaves_through_the_module_when_its_time_comes(
+        self,
+        db: Session,
+        owner: User,
+        site_to_write: dict[str, Any],
+        site_care_module_installed: SiteCareModule,
+        sender_configured: list[dict[str, Any]],
+    ) -> None:
+        sent_label: str = asyncio.run(
+            site_care_module_installed.send_scheduled_email(
+                db, user_id=owner.id, record_key=str(site_to_write["id"]), subject="Objet relu", body="Bonjour,"
+            )
+        )
+
+        with pytest.raises(ModuleEmailRefusal, match="Déjà écrit le"):
+            asyncio.run(
+                site_care_module_installed.send_scheduled_email(
+                    db, user_id=owner.id, record_key=str(site_to_write["id"]), subject="Objet relu", body="Bonjour,"
+                )
+            )
+        assert sent_label == "Mail envoyé à contact@jardins-guillot.test"
+        assert [payload["subject"] for payload in sender_configured] == ["Objet relu"]
+
+    def test_the_assistant_offers_to_write_the_emails_then_prepares_them(
+        self, db: Session, owner: User, site_to_write: dict[str, Any], monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setattr(ModuleAssistantEngine, "is_available", property(lambda _self: False))
+        service: AssistantService = AssistantService()
+
+        listed = asyncio.run(service.answer(db, owner.id, "Les sites à contacter", [], CHECK_DAY))
+        prepared = asyncio.run(service.answer(db, owner.id, listed.next_questions[0], [], CHECK_DAY))
+
+        assert listed.next_questions[0] == AssistantService.WRITE_EMAILS_QUESTION
+        assert prepared.email_review is not None
+        assert (prepared.email_review.record_ids, prepared.cards) == ([site_to_write["id"]], [])
 
 
 @pytest.mark.usefixtures("site_care_module_switched_on", "background_sessions")

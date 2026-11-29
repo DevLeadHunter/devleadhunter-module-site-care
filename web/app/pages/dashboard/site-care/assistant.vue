@@ -7,6 +7,9 @@
     <template #card="{ card }">
       <SiteCareSitePreviewCard :site="card" />
     </template>
+    <template #email-review="{ emailReview, exchangeId }">
+      <SiteCareEmailReview :email-review="emailReview" :exchange-id="exchangeId" />
+    </template>
   </UiModuleAssistantChat>
 </template>
 

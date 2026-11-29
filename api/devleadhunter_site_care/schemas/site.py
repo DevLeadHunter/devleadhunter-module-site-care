@@ -108,6 +108,7 @@ class SiteDetail(SiteListItem):
     page_url: str | None = None
     can_send: bool
     send_refusal: str | None = None
+    scheduled_message_label: str | None = None
     sent_messages: list[SentMessageView] = Field(default_factory=list)
     care_plan: CarePlanBrief | None = None
 
@@ -153,9 +154,20 @@ class SiteEmailBody(BaseModel):
 
 
 class SiteSendBody(BaseModel):
-    """How the first message leaves."""
+    """
+    How the first message leaves.
+
+    Attributes:
+        with_page_link: Whether the module's own message carries the link of the page prepared for the prospect.
+        subject: The subject of a message written elsewhere and read again by the owner, None for the module's own.
+        body: Its text, paragraphs separated by a blank line.
+        send_at: When to send it (naive UTC), None to send it now.
+    """
 
     with_page_link: bool = False
+    subject: str | None = Field(default=None, min_length=1, max_length=300)
+    body: str | None = Field(default=None, min_length=1, max_length=5000)
+    send_at: datetime | None = None
 
 
 class CarePlanStartBody(BaseModel):

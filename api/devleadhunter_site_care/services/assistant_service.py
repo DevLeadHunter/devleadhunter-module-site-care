@@ -19,6 +19,7 @@ from models.email_log import EmailLog
 from schemas.module_assistant import (
     AssistantBar,
     AssistantChart,
+    AssistantEmailReview,
     AssistantHighlight,
     AssistantHome,
     AssistantPastExchange,
@@ -40,6 +41,7 @@ from devleadhunter_site_care.schemas.assistant import SiteCareAssistantAnswer
 from devleadhunter_site_care.schemas.site import SiteDetail, SiteListItem
 from devleadhunter_site_care.services.care_plan_service import care_plan_service
 from devleadhunter_site_care.services.owner_settings_service import OwnerSettings, owner_settings_service
+from devleadhunter_site_care.services.site_email_requests import site_email_requests
 from devleadhunter_site_care.services.site_message import Money
 from devleadhunter_site_care.services.site_service import SiteListing, site_service
 from devleadhunter_site_care.services.site_views import site_views
@@ -50,6 +52,7 @@ class AssistantService:
     """Answers questions about the sites, with the language model's tools or the words of the question alone."""
 
     CARDS_SHOWN: ClassVar[int] = 6
+    EMAILS_PREPARED: ClassVar[int] = 10
     BARS_SHOWN: ClassVar[int] = 6
     WATCH_LINES_SHOWN: ClassVar[int] = 8
     TEXT_MAXIMUM_LENGTH: ClassVar[int] = 60
@@ -66,6 +69,9 @@ class AssistantService:
     COUNT_QUESTION: ClassVar[str] = "Combien de sites par type de souci ?"
     REPLIES_QUESTION: ClassVar[str] = "Qui m’a répondu ou a ouvert sa page ?"
     RISK_QUESTION: ClassVar[str] = "Les sites avec une version à risque"
+    WRITE_EMAILS_QUESTION: ClassVar[str] = "Écrire les mails personnalisés de ces sites"
+    EMAIL_WRITING_WORDS: ClassVar[tuple[str, ...]] = ("écri", "prépar", "rédig")
+    NEXT_QUESTIONS_SHOWN: ClassVar[int] = 3
     HOME: ClassVar[AssistantHome] = AssistantHome(
         lead="Posez une question sur vos sites, ou touchez une suggestion pour l’envoyer.",
         suggestions=[
@@ -129,12 +135,16 @@ class AssistantService:
         )
         if outcome is None:
             return self.answer_from_words(db, user_id, question, now)
+        cards: list[SiteListItem] = [card for card in outcome.cards if isinstance(card, SiteListItem)]
         return SiteCareAssistantAnswer(
             text=outcome.text,
-            cards=[card for card in outcome.cards if isinstance(card, SiteListItem)],
+            cards=cards,
             chart=outcome.chart,
             highlight=outcome.highlight,
-            next_questions=outcome.next_questions or [self.COUNT_QUESTION, self.REPLIES_QUESTION],
+            email_review=outcome.email_review,
+            next_questions=self._next_questions(
+                outcome.next_questions or [self.COUNT_QUESTION, self.REPLIES_QUESTION], cards
+            ),
             context=outcome.context,
         )
 
@@ -159,13 +169,29 @@ class AssistantService:
             next_questions = [self.HACKED_QUESTION, self.RISK_QUESTION]
         elif tool_name == "suivi_sites_contactes":
             next_questions = [self.COUNT_QUESTION]
+        cards: list[SiteListItem] = [card for card in result.cards if isinstance(card, SiteListItem)]
         return SiteCareAssistantAnswer(
             text=result.sentence,
-            cards=[card for card in result.cards if isinstance(card, SiteListItem)],
+            cards=cards,
             chart=result.chart,
             highlight=result.highlight,
-            next_questions=next_questions,
+            email_review=result.email_review,
+            next_questions=self._next_questions(next_questions, cards),
         )
+
+    @classmethod
+    def asks_for_emails(cls, question: str) -> bool:
+        """
+        Whether a question asks to write the emails of some sites.
+
+        Args:
+            question: The owner's words, or a question offered to him.
+
+        Returns:
+            True when it speaks of emails to write, prepare or draft.
+        """
+        words: str = question.lower()
+        return "mail" in words and any(word in words for word in cls.EMAIL_WRITING_WORDS)
 
     @classmethod
     def tool_call_of_words(cls, question: str) -> tuple[str, AssistantToolArguments]:
@@ -179,6 +205,8 @@ class AssistantService:
             The tool its words ask for, and its arguments.
         """
         words: str = question.lower()
+        if cls.asks_for_emails(question):
+            return "preparer_mails", {}
         if any(word in words for word in ("répon", "ouvert", "relanc")):
             return "suivi_sites_contactes", {}
         if any(word in words for word in ("combien", "répartition", "par type")):
@@ -242,6 +270,28 @@ class AssistantService:
                     },
                 },
                 run=self._search,
+            ),
+            AssistantTool(
+                name="preparer_mails",
+                description=(
+                    "Prépare le premier mail de chaque site à contacter (dix au plus) : la page les fait écrire par "
+                    "l’IA et les lui montre un par un pour qu’il les valide avant tout envoi. À appeler quand il "
+                    "demande d’écrire ou de préparer les mails ; pour les sites d’un échange précédent, reprends leurs "
+                    "« id »."
+                ),
+                parameters={
+                    "site_ids": {
+                        "type": "array",
+                        "items": {"type": "integer"},
+                        "description": "Les « id » des sites, tels que les outils les ont donnés.",
+                    },
+                    "kind": {
+                        "type": "string",
+                        "enum": [kind.value for kind in self.COUNTED_KINDS],
+                        "description": "Sans « site_ids » : le type de souci des sites à contacter (hack, risk…).",
+                    },
+                },
+                run=self._prepare_emails,
             ),
             AssistantTool(
                 name="compter_sites",
@@ -337,6 +387,7 @@ class AssistantService:
                 "filtres": described,
                 "affiches": [
                     {
+                        "id": card.id,
                         "entreprise": card.business_name,
                         "metier": card.trade_label,
                         "ville": card.city,
@@ -353,6 +404,69 @@ class AssistantService:
             sentence=sentence,
             cards=cards,
         )
+
+    def _prepare_emails(self, db: Session, user_id: int, arguments: AssistantToolArguments) -> AssistantToolResult:
+        """
+        The sites to write a first email to, ten at most: the ones the model named, else those of one kind of issue.
+
+        Args:
+            db: Active database session.
+            user_id: The owner.
+            arguments: The sites the model named, or the kind of issue of the sites to contact.
+
+        Returns:
+            Their count and names, with the emails to review; only the sites a first email can leave for are kept.
+        """
+        settings: OwnerSettings = owner_settings_service.get(db, user_id)
+        named_sites: list[SiteCareSite | None] = [
+            site_service.get(db, user_id, site_id)
+            for site_id in AssistantArgumentReader.whole_numbers(arguments, "site_ids")
+        ]
+        sites: list[SiteCareSite] = [site for site in named_sites if site is not None]
+        if not sites:
+            kind_value: str = AssistantArgumentReader.choice(
+                arguments, "kind", [kind.value for kind in self.COUNTED_KINDS], default=""
+            )
+            sites = site_service.list_sites(
+                db,
+                user_id,
+                tab=SiteTab.TO_WRITE,
+                trade=None,
+                kind=kind_value or None,
+                text=None,
+                limit=self.EMAILS_PREPARED,
+                offset=0,
+            ).sites
+        writable_sites: list[SiteCareSite] = [
+            site for site in sites if site_email_requests.refusal_of(db, site, settings) is None
+        ][: self.EMAILS_PREPARED]
+        if not writable_sites:
+            return AssistantToolResult(
+                facts={"nombre": 0}, sentence="Aucun de ces sites ne peut recevoir de premier mail pour l’instant."
+            )
+        names: list[str] = [site.business_name for site in writable_sites]
+        emails_label: str = f"{len(writable_sites)} mail{'s' if len(writable_sites) > 1 else ''}"
+        return AssistantToolResult(
+            facts={"nombre": len(writable_sites), "sites": names},
+            sentence=f"{emails_label} à relire : {', '.join(names)}.",
+            email_review=AssistantEmailReview(label=emails_label, record_ids=[site.id for site in writable_sites]),
+        )
+
+    def _next_questions(self, questions: list[str], cards: list[SiteListItem]) -> list[str]:
+        """
+        The questions offered under an answer: writing the emails first, when it shows sites to contact.
+
+        Args:
+            questions: The questions the model or the words offered.
+            cards: The sites the answer shows.
+
+        Returns:
+            The questions, three at most.
+        """
+        if not any(card.tab == SiteTab.TO_WRITE and card.email for card in cards):
+            return questions
+        other_questions: list[str] = [question for question in questions if not self.asks_for_emails(question)]
+        return [self.WRITE_EMAILS_QUESTION, *other_questions][: self.NEXT_QUESTIONS_SHOWN]
 
     def _listing(
         self, db: Session, user_id: int, tab: SiteTab, kind: IssueKind | None, text: str | None

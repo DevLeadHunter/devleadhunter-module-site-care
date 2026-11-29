@@ -30,6 +30,7 @@ from devleadhunter_site_care.module import SiteCareModule
 from devleadhunter_site_care.routes.public_pages import get_public_page
 from devleadhunter_site_care.schemas.public_page import PublicPage
 from devleadhunter_site_care.services.owner_settings_service import owner_settings_service
+from devleadhunter_site_care.services.site_reader import HiddenGamblingLink
 from devleadhunter_site_care.services.site_service import site_service
 
 _TAG: str = "🛠️ Entretien de sites"
@@ -84,8 +85,12 @@ class TestTheNotificationOfASite:
             owner,
             "Bellanger Électricité",
             "bellanger-electricite.test",
-            gambling_links=["bahis.example"],
+            gambling_links=["casino.example", "x.com"],
             has_hidden_gambling_link=True,
+            hidden_gambling_links=[
+                HiddenGamblingLink(words="bahis siteleri", address="x.com/compte-de-paris"),
+                HiddenGamblingLink(words="", address="casino.example/jouer"),
+            ],
         )
 
         detail: NotificationDetail | None = SiteCareModule().notification_detail(db, _notification(site, _HACKED_BODY))
@@ -99,7 +104,10 @@ class TestTheNotificationOfASite:
         )
         assert case.tag is not None and (case.tag.label, case.tag.tone) == ("Site piraté", "red")
         assert case.summary.startswith("La page d’accueil contient des liens cachés vers des sites de casino")
-        assert case.evidence[0].items == ["bahis.example"]
+        assert (case.evidence[0].title, case.evidence[0].items) == (
+            "Liens de jeux d’argent cachés dans sa page d’accueil",
+            ["« bahis siteleri » → x.com/compte-de-paris", "casino.example/jouer"],
+        )
         assert case.problem_view == NotificationProblemView(
             label="Ce qui est caché dans la page d’accueil", data={"point_key": "hacked"}
         )
@@ -109,6 +117,21 @@ class TestTheNotificationOfASite:
             None,
         )
         assert detail.payload == {"kind": "hacked", "site_id": site.id, "point_keys": []}
+
+    def test_a_reading_that_kept_only_the_hosts_shows_no_list_of_hidden_links(self, db: Session, owner: User) -> None:
+        site = _site(
+            db,
+            owner,
+            "Bellanger Électricité",
+            "bellanger-electricite.test",
+            gambling_links=["x.com"],
+            has_hidden_gambling_link=True,
+        )
+
+        detail: NotificationDetail | None = SiteCareModule().notification_detail(db, _notification(site, _HACKED_BODY))
+
+        assert detail is not None
+        assert [evidence.title for evidence in detail.cases[0].evidence] == ["Pour le vérifier vous-même"]
 
     def test_a_point_that_got_worse_is_found_by_its_key_or_by_its_words(self, db: Session, owner: User) -> None:
         site = _site(

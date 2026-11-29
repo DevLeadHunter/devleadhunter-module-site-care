@@ -17,28 +17,31 @@ from core.config import settings as core_settings
 from enums.source import Source
 from enums.website_status import WebsiteStatus
 from models.email_log import EmailLog
+from models.email_signature import EmailSignature
 from models.prospect import ProspectCreate
 from models.prospect_db import ProspectDB
 from models.prospect_search_candidate import ProspectSearchCandidate
+from models.scheduled_email import ScheduledEmail
 from services import reply_capture_service
 from services.activity_log_service import activity_log_service
 from services.campaign_queue_service import CampaignQueueService
 from services.contact_lock_service import contact_lock_service
 from services.email_sending_service import EmailSendingService
-from services.email_signatures import render_default_signature_html
+from services.email_signatures import get_default_signature, render_default_signature_html
 from services.organization_service import organization_service
 from services.prospect_emails import set_prospect_emails
 from services.prospect_search.service import ProspectSearchError, prospect_search_service
 from services.prospect_search.trade_catalog import TradeCatalog
 from services.prospect_service import prospect_service
 from services.reply_inbox_forward_service import inbox_copy_address
+from services.scheduled_email_service import ScheduledEmailError, scheduled_email_service
 from services.sending_identity import SendingIdentity, SendingNotConfiguredError, resolve_sending_identity
 from services.unsubscribe_service import unsubscribe_service
 
 from devleadhunter_site_care import MODULE_KEY
 from devleadhunter_site_care.models.sent_message import SiteCareSentMessage
 from devleadhunter_site_care.models.site import SiteCareSite
-from devleadhunter_site_care.services.owner_settings_service import OwnerSettings
+from devleadhunter_site_care.services.owner_settings_service import OwnerSettings, owner_settings_service
 from devleadhunter_site_care.services.site_message import OutgoingMessage, SiteMessageWriter, SiteSubject
 from devleadhunter_site_care.services.site_points import FrenchDates
 from devleadhunter_site_care.services.site_service import SiteCareError, site_service
@@ -91,10 +94,175 @@ class SendService:
             return "Rien à écrire pour ce site."
         if site.written_at is not None:
             return f"Déjà écrit le {FrenchDates.day(site.written_at.date())}."
+        scheduled_label: str | None = self.scheduled_first_message_label(db, site)
+        if scheduled_label is not None:
+            return f"Un mail est programmé pour {scheduled_label}."
         if not site.email:
             return "Pas d’adresse e-mail pour ce prospect."
         prospect: ProspectDB | None = db.get(ProspectDB, site.prospect_id) if site.prospect_id else None
         return self._prospect_refusal(prospect, site.email, naive_utc_now()) if prospect is not None else None
+
+    @staticmethod
+    def default_signature_name(db: Session, user_id: int) -> str | None:
+        """
+        The signature added at the bottom of the owner's emails.
+
+        Args:
+            db: Active database session.
+            user_id: The owner.
+
+        Returns:
+            Its name, None when the owner has no default signature with a content.
+        """
+        signature: EmailSignature | None = get_default_signature(db, user_id)
+        return signature.name if signature is not None and signature.content_html else None
+
+    @staticmethod
+    def scheduled_first_message_label(db: Session, site: SiteCareSite) -> str | None:
+        """
+        When the first message planned for a site leaves.
+
+        Args:
+            db: Active database session.
+            site: The site.
+
+        Returns:
+            The time in words (« lundi 30 novembre à 9 h »), None when no message is planned.
+        """
+        planned: ScheduledEmail | None = scheduled_email_service.pending_module_email(
+            db, user_id=site.user_id, module_key=MODULE_KEY, record_key=str(site.id)
+        )
+        return None if planned is None else scheduled_email_service.send_time_label(planned.scheduled_at)
+
+    async def send_or_schedule_first_message(
+        self,
+        db: Session,
+        site: SiteCareSite,
+        settings: OwnerSettings,
+        *,
+        with_page_link: bool,
+        subject: str | None,
+        body: str | None,
+        send_at: datetime | None,
+    ) -> None:
+        """
+        Send the first message of a site now, or plan it for later.
+
+        Args:
+            db: Active database session.
+            site: The site.
+            settings: The owner's settings.
+            with_page_link: Whether the module's own message carries the link of the page prepared for the prospect.
+            subject: The subject of a message written elsewhere and read again by the owner, None for the module's own.
+            body: Its text, paragraphs separated by a blank line; it leaves as it is.
+            send_at: When to send it (naive UTC), None to send it now.
+
+        Raises:
+            SiteCareError: The message cannot leave, or not at that time; the reason is in French.
+        """
+        message: OutgoingMessage | None = None
+        has_page_link: bool = with_page_link
+        if subject is not None and body is not None:
+            message = OutgoingMessage.of_text(subject, body)
+            has_page_link = self.page_url(site) in body
+        if send_at is None:
+            await self.send_first_message(db, site, settings, with_page_link=has_page_link, message=message)
+            return
+        planned_message: OutgoingMessage | None = message or self.writer_for(site, settings).first_message(
+            with_page_link=has_page_link
+        )
+        if planned_message is None:
+            raise SiteCareError("Rien à écrire pour ce site.")
+        self.schedule_first_message(db, site, settings, planned_message, send_at)
+
+    def schedule_first_message(
+        self, db: Session, site: SiteCareSite, settings: OwnerSettings, message: OutgoingMessage, send_at: datetime
+    ) -> str:
+        """
+        Plan the first message of a site, as the owner validated it, for the core to send at a later time.
+
+        Args:
+            db: Active database session.
+            site: The site.
+            settings: The owner's settings.
+            message: The message to send as it is.
+            send_at: When to send it.
+
+        Returns:
+            What was planned, in French (« Mail à contact@… programmé pour lundi 30 novembre à 9 h »).
+
+        Raises:
+            SiteCareError: The message cannot leave, or not at that time; the reason is in French.
+        """
+        refusal: str | None = self.first_message_refusal(db, site, settings)
+        if refusal is not None:
+            raise SiteCareError(refusal)
+        if not message.paragraphs or not site.email:
+            raise SiteCareError("Rien à écrire pour ce site.")
+        if unsubscribe_service.is_unsubscribed(db, site.email):
+            raise SiteCareError(f"{site.email} s’est désabonné : plus aucun message ne part vers cette adresse.")
+        try:
+            planned: ScheduledEmail = scheduled_email_service.schedule_module_email(
+                db,
+                user_id=site.user_id,
+                module_key=MODULE_KEY,
+                record_key=str(site.id),
+                recipient_email=site.email,
+                subject=message.subject,
+                body_text="\n\n".join(message.paragraphs),
+                scheduled_at=send_at,
+            )
+        except ScheduledEmailError as error:
+            raise SiteCareError(str(error)) from error
+        return f"Mail à {site.email} programmé pour {scheduled_email_service.send_time_label(planned.scheduled_at)}"
+
+    async def send_planned_first_message(
+        self, db: Session, *, user_id: int, site_id: int, subject: str, body: str
+    ) -> str:
+        """
+        Send the first message the owner planned for a site, now that its time has come, with every rule of a send.
+
+        Args:
+            db: Active database session.
+            user_id: The owner.
+            site_id: The site.
+            subject: The subject the owner validated.
+            body: The text the owner validated, paragraphs separated by a blank line.
+
+        Returns:
+            What left, in French.
+
+        Raises:
+            SiteCareError: The message cannot leave; the reason is in French.
+        """
+        site: SiteCareSite | None = site_service.get(db, user_id, site_id)
+        if site is None:
+            raise SiteCareError("Ce site n’est plus dans vos prospects.")
+        await self.send_first_message(
+            db,
+            site,
+            owner_settings_service.get(db, user_id),
+            with_page_link=self.page_url(site) in body,
+            message=OutgoingMessage.of_text(subject, body),
+        )
+        return f"Mail envoyé à {site.email}"
+
+    def cancel_scheduled_first_message(self, db: Session, site: SiteCareSite) -> None:
+        """
+        Call off the first message planned for a site.
+
+        Args:
+            db: Active database session.
+            site: The site.
+
+        Raises:
+            SiteCareError: No message is waiting for its time; the reason is in French.
+        """
+        planned: ScheduledEmail | None = scheduled_email_service.pending_module_email(
+            db, user_id=site.user_id, module_key=MODULE_KEY, record_key=str(site.id)
+        )
+        if planned is None or not scheduled_email_service.cancel(db, site.user_id, planned.id):
+            raise SiteCareError("Aucun mail n’attend de partir pour ce site.")
 
     async def send_first_message(
         self,

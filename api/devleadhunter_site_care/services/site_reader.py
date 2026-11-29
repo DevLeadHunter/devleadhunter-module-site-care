@@ -14,6 +14,7 @@ import re
 import ssl
 from dataclasses import asdict, dataclass, field
 from datetime import datetime
+from html import unescape
 from types import TracebackType
 from typing import Any, ClassVar
 from urllib.parse import urljoin, urlparse
@@ -34,6 +35,38 @@ logger = logging.getLogger(__name__)
 
 _CERTIFICATE_DATE_FORMAT: str = "%b %d %H:%M:%S %Y %Z"
 _STORED_DATE_FORMAT: str = "%Y-%m-%dT%H:%M:%S"
+
+
+@dataclass(frozen=True)
+class GamblingLink:
+    """
+    A link of a page whose address or words sell gambling.
+
+    Attributes:
+        position: Where it starts in the page.
+        host: The host it leads to.
+        address: Where it leads, host and path without the scheme (« x.com/bahis-hesabi »).
+        words: The words it shows, empty when it shows none.
+    """
+
+    position: int
+    host: str
+    address: str
+    words: str
+
+
+@dataclass(frozen=True)
+class HiddenGamblingLink:
+    """
+    A gambling link a page hides, as it is kept with the reading.
+
+    Attributes:
+        words: The words it shows, empty when it shows none.
+        address: Where it leads, host and path without the scheme.
+    """
+
+    words: str
+    address: str
 
 
 @dataclass
@@ -62,6 +95,7 @@ class SiteReading:
         copyright_years: The years written next to a copyright mark.
         gambling_links: The outside gambling sites the page links to.
         has_hidden_gambling_link: Whether one of those links is hidden from the visitor, the mark of a hacked page.
+        hidden_gambling_links: The hidden ones, with their words and where they lead, five at most.
         hidden_gambling_word: A gambling word the hidden text holds and the rest of the page does not, which the
             browser's page search (Ctrl + F) finds; None when the hidden text cannot be found that way.
         has_gambling_title: Whether the page's own title sells gambling.
@@ -93,6 +127,7 @@ class SiteReading:
     copyright_years: list[int] = field(default_factory=list)
     gambling_links: list[str] = field(default_factory=list)
     has_hidden_gambling_link: bool = False
+    hidden_gambling_links: list[HiddenGamblingLink] = field(default_factory=list)
     hidden_gambling_word: str | None = None
     has_gambling_title: bool = False
     host_on_another_domain: str | None = None
@@ -149,6 +184,11 @@ class SiteReading:
         values["read_at"] = datetime.strptime(stored["read_at"], _STORED_DATE_FORMAT)
         certificate_end: str | None = stored.get("certificate_end")
         values["certificate_end"] = datetime.strptime(certificate_end, _STORED_DATE_FORMAT) if certificate_end else None
+        values["hidden_gambling_links"] = [
+            HiddenGamblingLink(words=str(link.get("words", "")), address=str(link.get("address", "")))
+            for link in stored.get("hidden_gambling_links") or []
+            if isinstance(link, dict)
+        ]
         return cls(**values)
 
 
@@ -342,6 +382,8 @@ class HomePageFacts:
     _UNDRAWN_STYLE: ClassVar[re.Pattern[str]] = re.compile(
         r"(?<![\w-])(?:display\s*:\s*none|visibility\s*:\s*hidden)", re.IGNORECASE
     )
+    HIDDEN_GAMBLING_LINKS_KEPT: ClassVar[int] = 5
+    LINK_ADDRESS_LONGEST: ClassVar[int] = 80
     SEARCHABLE_GAMBLING_WORDS: ClassVar[tuple[str, ...]] = (
         "casino",
         "bahis",
@@ -398,6 +440,7 @@ class HomePageFacts:
         )
         reading.gambling_links = cls.outside_gambling_links(html, reading.host)
         reading.has_hidden_gambling_link = cls.has_hidden_gambling_link(html, reading.host)
+        reading.hidden_gambling_links = cls.hidden_gambling_links(html, reading.host)
         reading.hidden_gambling_word = cls.hidden_gambling_word(html, reading.host)
         reading.has_gambling_title = cls.is_gambling_text(cls.title_of(html))
         reading.host_on_another_domain = SiteAddress.host_on_another_domain(reading.host, page_url)
@@ -464,7 +507,28 @@ class HomePageFacts:
         Returns:
             The hosts linked, at most five.
         """
-        return sorted({linked_host for _, linked_host in cls._outside_gambling_links(html, host)})[:5]
+        return sorted({link.host for link in cls._outside_gambling_links(html, host)})[:5]
+
+    @classmethod
+    def hidden_gambling_links(cls, html: str, host: str) -> list[HiddenGamblingLink]:
+        """
+        The gambling links a page hides from its visitor, with their words and where they lead.
+
+        Args:
+            html: The page's HTML.
+            host: The site's own host, whose links never count.
+
+        Returns:
+            Each link once, in the page's order, five at most.
+        """
+        hidden_blocks: list[HiddenBlock] = cls.hidden_gambling_blocks(html, host)
+        hidden_links: list[HiddenGamblingLink] = []
+        for link in cls._outside_gambling_links(html, host):
+            hidden_link: HiddenGamblingLink = HiddenGamblingLink(words=link.words, address=link.address)
+            is_hidden: bool = any(block.start <= link.position < block.content_end for block in hidden_blocks)
+            if is_hidden and hidden_link not in hidden_links:
+                hidden_links.append(hidden_link)
+        return hidden_links[: cls.HIDDEN_GAMBLING_LINKS_KEPT]
 
     @classmethod
     def has_hidden_gambling_link(cls, html: str, host: str) -> bool:
@@ -492,7 +556,7 @@ class HomePageFacts:
         Returns:
             The outermost such blocks, in the page's order.
         """
-        link_positions: list[int] = [position for position, _ in cls._outside_gambling_links(html, host)]
+        link_positions: list[int] = [link.position for link in cls._outside_gambling_links(html, host)]
         if not link_positions:
             return []
         return cls._outermost_blocks(
@@ -559,17 +623,25 @@ class HomePageFacts:
         return re.sub(r"\s+", " ", title.group(1)).strip() if title else ""
 
     @classmethod
-    def _outside_gambling_links(cls, html: str, host: str) -> list[tuple[int, str]]:
-        """Where each link to an outside gambling site starts in the page, with the host it leads to."""
+    def _outside_gambling_links(cls, html: str, host: str) -> list[GamblingLink]:
+        """Each link to the outside whose address or words sell gambling, in the page's order."""
         own_domain: str = SiteAddress.mail_domain_of(host)
-        links: list[tuple[int, str]] = []
+        links: list[GamblingLink] = []
         for link in cls._OUTSIDE_LINK.finditer(html):
             href: str = link.group("href")
             linked_host: str = SiteAddress.bare_host(SiteAddress.host_of(href))
             if not linked_host or linked_host == own_domain or linked_host.endswith(f".{own_domain}"):
                 continue
             if cls.is_gambling_text(f"{href} {link.group('label')}"):
-                links.append((link.start(), linked_host))
+                address: str = f"{linked_host}{urlparse(href).path.rstrip('/')}"
+                links.append(
+                    GamblingLink(
+                        position=link.start(),
+                        host=linked_host,
+                        address=address[: cls.LINK_ADDRESS_LONGEST],
+                        words=re.sub(r"\s+", " ", unescape(link.group("label"))).strip(),
+                    )
+                )
         return links
 
     @classmethod

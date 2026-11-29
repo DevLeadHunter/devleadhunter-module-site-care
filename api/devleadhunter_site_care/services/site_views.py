@@ -181,6 +181,7 @@ class SiteViews:
             page_url=send_service.page_url(site) if summary.lead is not None else None,
             can_send=refusal is None,
             send_refusal=refusal,
+            scheduled_message_label=send_service.scheduled_first_message_label(db, site),
             sent_messages=self._sent_messages(db, site),
             care_plan=(
                 CarePlanBrief(id=plan.id, monthly_price_cents=plan.monthly_price_cents, started_at=plan.started_at)

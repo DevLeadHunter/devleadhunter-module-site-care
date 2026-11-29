@@ -1,3 +1,4 @@
+import type { ApiServerSentEvent } from '~/services/api'
 import type { ModuleAssistantHome, ModuleAssistantPastExchange } from '~/types/ModuleAssistant'
 import type { SiteCareAssistantAnswer } from '../types/SiteCareAssistant'
 import type {
@@ -5,6 +6,14 @@ import type {
   SiteCareCarePlanCreatePayload,
   SiteCareCarePlanListResponse,
 } from '../types/SiteCareCarePlan'
+import type {
+  SiteCareEmailDraft,
+  SiteCareEmailDraftFailure,
+  SiteCareEmailDraftListeners,
+  SiteCareEmailDraftProgress,
+  SiteCareEmailDraftRecipient,
+  SiteCareEmailDraftRewrite,
+} from '../types/SiteCareEmailDraft'
 import type { SiteCareSearch, SiteCareSearchCreatePayload, SiteCareSearchOptions } from '../types/SiteCareSearch'
 import type { SiteCareSettings } from '../types/SiteCareSettings'
 import type {
@@ -70,14 +79,65 @@ export class SiteCareService {
   }
 
   /**
-   * Send the message of a sheet to the prospect: an email really leaves.
+   * Send the message of a sheet to the prospect, now or at `send_at`: an email really leaves.
    * @param siteId - The site whose owner is written to.
    * @param payload - Whether the message carries the link of the page prepared for the prospect.
-   * @returns The sheet once the message is sent.
+   * @returns The sheet once the message is sent or planned.
    * @throws Error carrying the reason, in plain words, when the API refuses the send (409).
    */
   static sendMessage(siteId: number, payload: SiteCareSendPayload): Promise<SiteCareSiteDetail> {
     return ApiClient.post<SiteCareSiteDetail>(`${SITE_CARE_API_BASE}/sites/${siteId}/send`, payload)
+  }
+
+  /**
+   * Call off the first message planned for a site.
+   * @param siteId - The site.
+   * @returns The sheet, its message back to be written.
+   * @throws Error carrying the reason when no message waits to leave (409).
+   */
+  static cancelScheduledMessage(siteId: number): Promise<SiteCareSiteDetail> {
+    return ApiClient.delete<SiteCareSiteDetail>(`${SITE_CARE_API_BASE}/sites/${siteId}/scheduled-email`)
+  }
+
+  /**
+   * Follow a site's first email while the AI writes it, word by word.
+   * @param siteId - The site.
+   * @param rewrite - The email the owner did not keep and why, null for the first one.
+   * @param listeners - Told who it goes to, the text as it grows, then the email to read again.
+   * @param signal - Stops following, and the writing with it.
+   * @returns A promise resolved once the email is written.
+   * @throws Error with the reason in French when no email could be written.
+   */
+  static async followSiteEmailDraft(
+    siteId: number,
+    rewrite: SiteCareEmailDraftRewrite | null,
+    listeners: SiteCareEmailDraftListeners,
+    signal: AbortSignal,
+  ): Promise<void> {
+    let failureDetail: string | null = null
+    await ApiClient.postEventStream(
+      `${SITE_CARE_API_BASE}/sites/${siteId}/email-draft/stream`,
+      rewrite ?? {},
+      (event: ApiServerSentEvent): void => {
+        if (event.name === 'recipient') {
+          const recipient: SiteCareEmailDraftRecipient = JSON.parse(event.data)
+          listeners.onRecipient(recipient)
+        } else if (event.name === 'progress') {
+          const progress: SiteCareEmailDraftProgress = JSON.parse(event.data)
+          listeners.onProgress(progress)
+        } else if (event.name === 'draft') {
+          const draft: SiteCareEmailDraft = JSON.parse(event.data)
+          listeners.onDraft(draft)
+        } else if (event.name === 'failure') {
+          const failure: SiteCareEmailDraftFailure = JSON.parse(event.data)
+          failureDetail = failure.detail
+        }
+      },
+      signal,
+    )
+    if (failureDetail !== null) {
+      throw new Error(failureDetail)
+    }
   }
 
   /**

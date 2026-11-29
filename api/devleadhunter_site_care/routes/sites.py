@@ -6,10 +6,12 @@ The core closes every route (404) while the module is switched off.
 from __future__ import annotations
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Response, status
+from fastapi.responses import StreamingResponse
 from sqlalchemy.orm import Session
 
 from core.clock import naive_utc_now
 from core.database import get_db
+from core.server_sent_events import SERVER_SENT_EVENTS_HEADERS, server_sent_events
 from models.user import User
 from services.auth_service import get_current_active_user
 
@@ -22,9 +24,12 @@ from devleadhunter_site_care.schemas.site import (
     SiteListResponse,
     SiteSendBody,
 )
+from devleadhunter_site_care.schemas.site_email import SiteEmailDraftBody
 from devleadhunter_site_care.services.care_plan_service import care_plan_service
 from devleadhunter_site_care.services.owner_settings_service import OwnerSettings, owner_settings_service
 from devleadhunter_site_care.services.send_service import send_service
+from devleadhunter_site_care.services.site_email_drafts import SiteEmailDrafts, site_email_drafts
+from devleadhunter_site_care.services.site_email_requests import SiteEmailRequest, SiteEmailRewrite, site_email_requests
 from devleadhunter_site_care.services.site_service import SiteCareError, site_service
 from devleadhunter_site_care.services.site_views import site_views
 from devleadhunter_site_care.services.watch_service import WatchDate, watch_service
@@ -147,14 +152,78 @@ async def send_first_message(
     current_user: User = Depends(get_current_active_user),
     db: Session = Depends(get_db),
 ) -> SiteDetail:
-    """Send the first message about the site; 409 with the reason when it cannot leave."""
+    """
+    Send the first message about the site, now or at ``send_at``; 409 with the reason when it cannot leave.
+
+    A message written elsewhere and read again by the owner (``subject`` and ``body``) leaves as it is; otherwise the
+    module writes its own.
+    """
     site: SiteCareSite = _owned_site(db, current_user, site_id)
     settings: OwnerSettings = owner_settings_service.get(db, current_user.id)
     try:
-        await send_service.send_first_message(db, site, settings, with_page_link=body.with_page_link)
+        await send_service.send_or_schedule_first_message(
+            db,
+            site,
+            settings,
+            with_page_link=body.with_page_link,
+            subject=body.subject,
+            body=body.body,
+            send_at=body.send_at,
+        )
     except SiteCareError as exc:
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(exc)) from exc
     return site_views.detail(db, site, settings)
+
+
+@router.delete("/{site_id}/scheduled-email", response_model=SiteDetail)
+async def cancel_scheduled_message(
+    site_id: int,
+    current_user: User = Depends(get_current_active_user),
+    db: Session = Depends(get_db),
+) -> SiteDetail:
+    """Call off the first message planned for the site; 409 when none is waiting to leave."""
+    site: SiteCareSite = _owned_site(db, current_user, site_id)
+    try:
+        send_service.cancel_scheduled_first_message(db, site)
+    except SiteCareError as exc:
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(exc)) from exc
+    return site_views.detail(db, site, owner_settings_service.get(db, current_user.id))
+
+
+@router.post("/{site_id}/email-draft/stream")
+async def stream_email_draft(
+    site_id: int,
+    body: SiteEmailDraftBody,
+    current_user: User = Depends(get_current_active_user),
+    db: Session = Depends(get_db),
+) -> StreamingResponse:
+    """
+    Have Claude write the site's first email, sent to the page step by step as server-sent events.
+
+    The events are ``recipient``, ``progress``, then ``draft`` or ``failure``. With a ``feedback``, Claude writes
+    another email in place of the one the owner did not keep.
+
+    Raises:
+        HTTPException: 409 when no email can leave for the site, with the reason in French.
+    """
+    site: SiteCareSite = _owned_site(db, current_user, site_id)
+    settings: OwnerSettings = owner_settings_service.get(db, current_user.id)
+    rewrite: SiteEmailRewrite | None = (
+        SiteEmailRewrite(feedback=body.feedback, subject=body.previous_subject, body=body.previous_body)
+        if body.feedback
+        else None
+    )
+    try:
+        request: SiteEmailRequest = site_email_requests.of(db, site, settings, rewrite=rewrite)
+    except SiteCareError as exc:
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(exc)) from exc
+    signature_name: str | None = send_service.default_signature_name(db, current_user.id)
+    db.commit()
+    return StreamingResponse(
+        server_sent_events(site_email_drafts.events(request, signature_name), SiteEmailDrafts.EVENT_NAMES),
+        media_type="text/event-stream",
+        headers=SERVER_SENT_EVENTS_HEADERS,
+    )
 
 
 @router.post("/{site_id}/care-plan", response_model=SiteDetail)

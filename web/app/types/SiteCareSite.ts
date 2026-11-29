@@ -124,6 +124,7 @@ export type SiteCareSiteDetail = SiteCareSiteListItem & {
   page_url: string | null
   can_send: boolean
   send_refusal: string | null
+  scheduled_message_label: string | null
   sent_messages: SiteCareSentMessage[]
   care_plan: SiteCareSiteCarePlan | null
 }
@@ -181,6 +182,10 @@ export type SiteCareSiteEmailUpdate = {
   email: string
 }
 
+/** Body of `POST /site-care/sites/{id}/send`: a message read again elsewhere leaves with its `subject` and `body`. */
 export type SiteCareSendPayload = {
   with_page_link: boolean
+  subject?: string
+  body?: string
+  send_at?: string | null
 }
