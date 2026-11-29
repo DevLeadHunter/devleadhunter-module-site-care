@@ -4,5 +4,5 @@ export type SiteCareMessageCardProps = {
   businessName: string
   email: string | null
   message: SiteCareMessage
-  hasPreparedPage: boolean
+  pageUrl: string | null
 }

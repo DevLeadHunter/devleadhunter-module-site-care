@@ -8,6 +8,7 @@ the core down.
 from __future__ import annotations
 
 import logging
+from datetime import datetime, timedelta
 from typing import TYPE_CHECKING, ClassVar
 
 from sqlalchemy import select
@@ -52,6 +53,9 @@ _CLICK_WORDINGS: dict[str, str] = {
     PAGE_REPLY_CLICKED_EVENT: "a cliqué sur « Me répondre » depuis sa page",
     PAGE_FORWARD_CLICKED_EVENT: "a cliqué sur « Ce n’est pas moi qui gère le site » depuis sa page",
 }
+_FIRST_OPEN_WORDING: str = "a ouvert la page préparée pour lui"
+_RETURN_WORDING: str = "est revenu sur la page préparée pour lui"
+_QUIET_TIME_BEFORE_A_RETURN: timedelta = timedelta(minutes=30)
 
 
 class SiteCareModule(ProductModule):
@@ -74,7 +78,11 @@ class SiteCareModule(ProductModule):
     demo_beacon_prefix: ClassVar[str | None] = "site_care_"
 
     # Tracked by name in schema_migrations: a name never changes once it ran in production.
-    MIGRATION_NAMES: ClassVar[tuple[str, ...]] = ("add_site_care_tables", "add_site_care_open_map_search")
+    MIGRATION_NAMES: ClassVar[tuple[str, ...]] = (
+        "add_site_care_tables",
+        "add_site_care_open_map_search",
+        "add_site_care_page_last_opened_at",
+    )
 
     def load(self) -> None:
         """Register the module's tables on the core's metadata, before ``init_db()`` creates the missing ones."""
@@ -177,7 +185,10 @@ class SiteCareModule(ProductModule):
 
     async def handle_demo_beacon(self, db: Session, payload: DemoEventIn) -> None:
         """
-        Note that a business owner opened the page prepared for him, and tell the module's owner the first time.
+        Note that a business owner opened the page prepared for him, and tell the module's owner.
+
+        Until the first message leaves, only the owner holds the link: an event of that time is his own visit and is
+        left out. Then the first opening is told, and so is a return after a quiet half hour, never a reload.
 
         Args:
             db: Active database session.
@@ -188,31 +199,47 @@ class SiteCareModule(ProductModule):
         site: SiteCareSite | None = db.execute(
             select(SiteCareSite).where(SiteCareSite.page_slug == payload.demo_slug, SiteCareSite.archived_at.is_(None))
         ).scalar_one_or_none()
-        if site is None:
+        if site is None or site.written_at is None:
             return
         click_wording: str | None = _CLICK_WORDINGS.get(payload.event)
-        is_button_click: bool = click_wording is not None
-        is_first_open: bool = not is_button_click and site.page_opened_at is None
-        if not is_button_click:
-            site.page_opened_at = site.page_opened_at or naive_utc_now()
-            site.page_open_count += 1
-            db.commit()
-        if not (is_first_open or is_button_click):
+        wording: str | None = click_wording if click_wording is not None else self._note_opening(db, site)
+        if wording is None:
             return
         try:
             await notification_service.notify_module_event(
                 user_id=site.user_id,
                 category=MODULE_KEY,
-                level="success" if is_button_click else "info",
+                level="success" if click_wording is not None else "info",
                 title=site.business_name,
-                body=(
-                    f"{self.notification_tag} · {click_wording}"
-                    if click_wording is not None
-                    else f"{self.notification_tag} · a ouvert la page préparée pour lui"
-                ),
+                body=f"{self.notification_tag} · {wording}",
                 url=f"/dashboard/site-care/sites/{site.id}",
                 tag=f"site-care-page-{site.id}",
                 payload={"kind": "page_event", "site_id": site.id},
             )
         except Exception:
             logger.warning("[SiteCare] could not notify the page event of site %s", site.id, exc_info=True)
+
+    @staticmethod
+    def _note_opening(db: Session, site: SiteCareSite) -> str | None:
+        """
+        Count an opening of a site's page.
+
+        Args:
+            db: Active database session.
+            site: The site whose page was opened.
+
+        Returns:
+            What to tell the owner: the first opening, or a return after a quiet half hour; None for a reload.
+        """
+        now: datetime = naive_utc_now()
+        last_opened_at: datetime | None = site.page_last_opened_at or site.page_opened_at
+        wording: str | None = None
+        if last_opened_at is None:
+            wording = _FIRST_OPEN_WORDING
+        elif now - last_opened_at >= _QUIET_TIME_BEFORE_A_RETURN:
+            wording = _RETURN_WORDING
+        site.page_opened_at = site.page_opened_at or now
+        site.page_last_opened_at = now
+        site.page_open_count += 1
+        db.commit()
+        return wording

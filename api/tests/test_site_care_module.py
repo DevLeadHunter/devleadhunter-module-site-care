@@ -12,9 +12,10 @@ from typing import Any
 import pytest
 from conftest import CHECK_DAY, reading_of
 from fastapi.testclient import TestClient
-from sqlalchemy import select
+from sqlalchemy import create_engine, select, text
 from sqlalchemy.orm import Session
 
+from core.clock import naive_utc_now
 from core.product_modules.contract import ENTRY_POINT_GROUP
 from enums.prospect_search import CandidateRejectReason, CandidateStatus
 from migrations.run_migrations import _all_migrations
@@ -26,6 +27,7 @@ from models.user import User
 from schemas.notification import DemoEventIn
 from services.product_module_service import product_module_service
 
+from devleadhunter_site_care.migrations import add_site_care_page_last_opened_at
 from devleadhunter_site_care.models.site import SiteCareSite
 from devleadhunter_site_care.models.watch_event import SiteCareWatchEvent
 from devleadhunter_site_care.module import SiteCareModule
@@ -431,13 +433,9 @@ class TestPage:
         assert response.json()["title"]["mark"] == "depuis 2022"
         assert client.get("/api/v1/site-care/public/pages/jardins-guillot").status_code == 404
 
-    def test_an_opened_page_is_counted_once_per_visit_and_robots_are_ignored(
-        self,
-        db: Session,
-        site_to_write: dict[str, Any],
-        site_care_module_installed: SiteCareModule,
-        monkeypatch: pytest.MonkeyPatch,
-    ) -> None:
+    @pytest.fixture
+    def page_notifications(self, monkeypatch: pytest.MonkeyPatch) -> list[str]:
+        """The bodies of the notifications the page's events raise."""
         from services.notification_service import NotificationService
 
         notified: list[str] = []
@@ -446,6 +444,24 @@ class TestPage:
             notified.append(kwargs["body"])
 
         monkeypatch.setattr(NotificationService, "notify_module_event", notify)
+        return notified
+
+    @staticmethod
+    def _written_site(db: Session, site_id: int) -> SiteCareSite:
+        """The site, as if its first message had left."""
+        site = db.get(SiteCareSite, site_id)
+        site.written_at = datetime(2026, 11, 30, 8, 0)
+        db.commit()
+        return site
+
+    def test_an_opened_page_is_counted_once_per_visit_and_robots_are_ignored(
+        self,
+        db: Session,
+        site_to_write: dict[str, Any],
+        site_care_module_installed: SiteCareModule,
+        page_notifications: list[str],
+    ) -> None:
+        site = self._written_site(db, site_to_write["id"])
         slug = site_to_write["page_url"].rsplit("/", 1)[-1]
         opened = DemoEventIn(demo_slug=slug, event="site_care_page_opened")
         robot = DemoEventIn(demo_slug=slug, event="site_care_page_opened", is_automated_browser=True)
@@ -453,10 +469,74 @@ class TestPage:
         for event in (robot, opened, opened):
             asyncio.run(site_care_module_installed.handle_demo_beacon(db, event))
 
-        site = db.get(SiteCareSite, site_to_write["id"])
         db.refresh(site)
         assert site.page_open_count == 2 and site.page_opened_at is not None
-        assert notified == ["🛠️ Entretien de sites · a ouvert la page préparée pour lui"]
+        assert page_notifications == ["🛠️ Entretien de sites · a ouvert la page préparée pour lui"]
+
+    def test_an_opening_before_the_message_left_is_the_owner_s_own(
+        self,
+        db: Session,
+        site_to_write: dict[str, Any],
+        site_care_module_installed: SiteCareModule,
+        page_notifications: list[str],
+    ) -> None:
+        slug = site_to_write["page_url"].rsplit("/", 1)[-1]
+
+        asyncio.run(
+            site_care_module_installed.handle_demo_beacon(
+                db, DemoEventIn(demo_slug=slug, event="site_care_page_opened")
+            )
+        )
+
+        site = db.get(SiteCareSite, site_to_write["id"])
+        db.refresh(site)
+        assert (site.page_open_count, site.page_opened_at, page_notifications) == (0, None, [])
+
+    def test_a_return_after_a_quiet_half_hour_is_told_again(
+        self,
+        db: Session,
+        site_to_write: dict[str, Any],
+        site_care_module_installed: SiteCareModule,
+        page_notifications: list[str],
+    ) -> None:
+        site = self._written_site(db, site_to_write["id"])
+        opened = DemoEventIn(demo_slug=site_to_write["page_url"].rsplit("/", 1)[-1], event="site_care_page_opened")
+        asyncio.run(site_care_module_installed.handle_demo_beacon(db, opened))
+        site.page_last_opened_at = naive_utc_now() - timedelta(minutes=31)
+        db.commit()
+
+        for _reload in range(2):
+            asyncio.run(site_care_module_installed.handle_demo_beacon(db, opened))
+
+        assert page_notifications == [
+            "🛠️ Entretien de sites · a ouvert la page préparée pour lui",
+            "🛠️ Entretien de sites · est revenu sur la page préparée pour lui",
+        ]
+
+    def test_the_migration_forgets_only_the_openings_made_before_the_message_left(self, tmp_path: Path) -> None:
+        engine = create_engine(f"sqlite:///{tmp_path / 'before.db'}")
+        with engine.begin() as connection:
+            connection.execute(
+                text(
+                    "CREATE TABLE site_care_sites (id INTEGER PRIMARY KEY, written_at DATETIME, "
+                    "page_opened_at DATETIME, page_open_count INTEGER NOT NULL DEFAULT 0)"
+                )
+            )
+            connection.execute(
+                text(
+                    "INSERT INTO site_care_sites VALUES (1, NULL, '2026-11-28 22:00:00', 3), "
+                    "(2, '2026-11-20 08:00:00', '2026-11-21 10:00:00', 2)"
+                )
+            )
+
+        add_site_care_page_last_opened_at.run_migration(engine)
+        add_site_care_page_last_opened_at.run_migration(engine)
+
+        with engine.connect() as connection:
+            rows = connection.execute(
+                text("SELECT id, page_opened_at, page_open_count, page_last_opened_at FROM site_care_sites ORDER BY id")
+            ).all()
+        assert rows == [(1, None, 0, None), (2, "2026-11-21 10:00:00", 2, None)]
 
 
 @pytest.mark.usefixtures("site_care_module_switched_on", "background_sessions")

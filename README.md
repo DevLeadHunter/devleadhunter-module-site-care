@@ -90,8 +90,8 @@ Le contrat est décrit dans `docs/PRODUCT_MODULES.md` du cœur : le cœur n'impo
 - **API** : le `pyproject.toml` déclare l'entry point `devleadhunter.product_modules` :
   `site-care = "devleadhunter_site_care.module:SiteCareModule"`. Le module fournit ses six routers, sa boucle de fond
   (`SiteCareWorker` : les recherches, puis le recontrôle des sites dont le contrôle a plus de sept jours), ses
-  migrations (`add_site_care_tables` puis `add_site_care_open_map_search`, après celles du cœur) et le traitement du
-  beacon de sa page (`site_care_page_opened`).
+  migrations (`add_site_care_tables`, `add_site_care_open_map_search` puis `add_site_care_page_last_opened_at`, après
+  celles du cœur) et le traitement du beacon de sa page (`site_care_page_opened`).
   Il n'ajoute aucune dépendance : `httpx` et `dnspython` sont déjà dans `api/requirements.txt` du cœur.
 - **Envoi** : `SendService` passe par `EmailSendingService.send_via_user_identity` du cœur (expéditeur du compte,
   signature par défaut, pied de désinscription, adresse de réponse captée, journal `email_logs`). Avant d'écrire, il

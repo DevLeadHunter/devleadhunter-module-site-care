@@ -1,5 +1,6 @@
 import type { ProductModuleKey } from '~/types/ProductModule'
 import type { DashboardModuleDefinition, UiSidebarGroup } from '~/types/UiSidebar'
+import type { SiteCareBackDestination, SiteCareBackDestinationRule } from '../types/SiteCareBackLink'
 import { MODULE_ASSISTANT_ICON, MODULE_ASSISTANT_LABEL } from '~/constants/moduleAssistant'
 
 export const SITE_CARE_MODULE_KEY: ProductModuleKey = 'site-care'
@@ -23,6 +24,22 @@ export const SITE_CARE_WRITING_QUEUE_QUERY: Record<string, string> = { queue: '1
 export const SITE_CARE_WATCH_DATE_QUERY_NAME: string = 'date'
 
 export const SITE_CARE_SITE_LIST_MAXIMUM_LIMIT: number = 500
+
+export const SITE_CARE_PROSPECTS_LABEL: string = 'Mes prospects'
+
+export const SITE_CARE_PROSPECTS_BACK_DESTINATION: SiteCareBackDestination = {
+  to: SITE_CARE_SECTION_PATH,
+  label: SITE_CARE_PROSPECTS_LABEL,
+  shouldGoBackInHistory: false,
+}
+
+export const SITE_CARE_BACK_DESTINATION_RULES: SiteCareBackDestinationRule[] = [
+  { pathPrefix: SITE_CARE_ASSISTANT_PATH, label: MODULE_ASSISTANT_LABEL },
+  { pathPrefix: SITE_CARE_WATCH_PATH, label: 'Veille' },
+  { pathPrefix: SITE_CARE_CARE_PLANS_PATH, label: 'Clients en suivi' },
+  { pathPrefix: '/dashboard/notifications', label: 'Notifications' },
+  { pathPrefix: '/dashboard/emails', label: 'Suivi des emails' },
+]
 
 const SITE_CARE_NAV_GROUPS: UiSidebarGroup[] = [
   {

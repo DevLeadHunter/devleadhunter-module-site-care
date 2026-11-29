@@ -27,14 +27,17 @@
         </p>
       </div>
     </div>
-    <div v-if="props.hasPreparedPage" class="flex items-center gap-4 border-t border-[var(--app-line)] pt-5">
-      <div class="min-w-0 flex-1">
-        <label for="site-care-page-link" class="block font-semibold text-[var(--app-ink)]">
-          Ajouter le lien de la page préparée pour lui
-        </label>
-        <span class="block text-sm text-[var(--app-ink-soft)]">Sans ce lien, tout est dit dans le message.</span>
+    <div v-if="props.pageUrl !== null" class="flex flex-col gap-1 border-t border-[var(--app-line)] pt-5">
+      <div class="flex items-center gap-4">
+        <div class="min-w-0 flex-1">
+          <label for="site-care-page-link" class="block font-semibold text-[var(--app-ink)]">
+            Ajouter le lien de la page préparée pour lui
+          </label>
+          <span class="block text-sm text-[var(--app-ink-soft)]">Sans ce lien, tout est dit dans le message.</span>
+        </div>
+        <UiSwitch id="site-care-page-link" v-model="hasPageLink" />
       </div>
-      <UiSwitch id="site-care-page-link" v-model="hasPageLink" />
+      <SiteCarePreparedPageLink :page-url="props.pageUrl" />
     </div>
   </SiteCareCard>
 </template>
@@ -60,9 +63,9 @@ const props: SiteCareMessageCardProps = defineProps({
     type: Object as PropType<SiteCareMessage>,
     required: true,
   },
-  hasPreparedPage: {
-    type: Boolean,
-    default: false,
+  pageUrl: {
+    type: String as PropType<string | null>,
+    default: null,
   },
 })
 

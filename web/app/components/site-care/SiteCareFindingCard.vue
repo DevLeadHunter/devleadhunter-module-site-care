@@ -76,30 +76,11 @@
             aria-label="Lien externe"
           />
         </button>
-        <button
+        <SiteCarePreparedPageLink
           v-if="props.site.page_url"
-          type="button"
-          class="group flex min-h-16 w-full cursor-pointer items-center gap-3.5 border-t border-[var(--app-line)] py-3 text-left"
-          @click="openPreparedPage"
-        >
-          <span
-            class="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-[var(--app-violet-soft)] text-[var(--app-violet)]"
-            aria-hidden="true"
-          >
-            <UIcon name="i-lucide-file-text" class="h-[18px] w-[18px]" />
-          </span>
-          <span class="min-w-0 flex-1">
-            <span class="block text-[13px] font-medium text-[var(--app-ink-soft)]">Facultative</span>
-            <span class="block font-semibold text-[var(--app-ink)] group-hover:underline">
-              La page préparée pour lui
-            </span>
-          </span>
-          <UIcon
-            name="i-lucide-external-link"
-            class="h-[18px] w-[18px] shrink-0 text-[var(--app-ink-soft)]"
-            aria-label="Lien externe"
-          />
-        </button>
+          :page-url="props.site.page_url"
+          class="border-t border-[var(--app-line)]"
+        />
         <button
           v-if="props.site.tab !== 'review'"
           type="button"
@@ -165,16 +146,5 @@ const checkedLabel: ComputedRef<string> = computed(
  */
 async function openWebsite(): Promise<void> {
   await openExternalUrl(props.site.website)
-}
-
-/**
- * Open the page prepared for the prospect in a new tab, marked as an internal visit so it is not counted as his.
- * @returns A promise resolved once the page is opened.
- */
-async function openPreparedPage(): Promise<void> {
-  const pageUrl: string | null = props.site.page_url
-  if (pageUrl !== null) {
-    await openExternalUrl(`${pageUrl}${pageUrl.includes('?') ? '&' : '?'}internal=1`)
-  }
 }
 </script>

@@ -588,4 +588,7 @@ type PublicPage = {
 
 La page signale son ouverture par le beacon du cœur : `POST /api/v1/demo-events` avec
 `{ "demo_slug": "<slug>", "event": "site_care_page_opened" }`, puis `site_care_page_reply_clicked` et
-`site_care_page_forward_clicked` au clic sur ses deux boutons.
+`site_care_page_forward_clicked` au clic sur ses deux boutons. Tant que le premier message du site n'est pas parti,
+seul le propriétaire du compte a le lien : ces événements sont alors ignorés. Ensuite, une notification part à la
+première ouverture, puis à chaque retour après une demi-heure sans ouverture (un rechargement ne compte pas), et à
+chaque clic sur un des deux boutons.

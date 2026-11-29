@@ -1,7 +1,9 @@
 <template>
   <div class="flex min-h-full flex-col gap-7">
     <div class="flex items-center justify-between gap-4">
-      <SiteCareBackLink :to="SITE_CARE_SECTION_PATH">Mes prospects</SiteCareBackLink>
+      <SiteCareBackLink :to="backDestination.to" :should-go-back-in-history="backDestination.shouldGoBackInHistory">
+        {{ backDestination.label }}
+      </SiteCareBackLink>
       <div v-if="queuePosition !== null" class="flex items-center gap-1">
         <span class="text-sm text-[var(--app-ink-soft)]">Site {{ queuePosition }} sur {{ queuedSiteIds.length }}</span>
         <NuxtLink
@@ -49,7 +51,7 @@
           :business-name="site.business_name"
           :email="site.email"
           :message="site.message"
-          :has-prepared-page="site.page_url !== null"
+          :page-url="site.page_url"
         />
 
         <SiteCareOutcomeCard
@@ -262,6 +264,7 @@ import type { RouteLocationRaw } from 'vue-router'
 import type { UseDashboardScrollReturn, UseToastReturn } from '~/types/Composables'
 import type { UiConfirmModalHandle } from '~/types/UiConfirmModal'
 import type { UseSiteCareWritingQueueReturn } from '../../../../composables/useSiteCareWritingQueue'
+import type { SiteCareBackDestination, SiteCareBackDestinationRule } from '../../../../types/SiteCareBackLink'
 import type { SiteCareSettings } from '../../../../types/SiteCareSettings'
 import type { SiteCareSiteDetail } from '../../../../types/SiteCareSite'
 import type {
@@ -279,6 +282,9 @@ import { formatLongMonthDate } from '~/utils/date'
 import { FieldsValidation } from '~/utils/fieldsValidation'
 import { useSiteCareWritingQueue } from '../../../../composables/useSiteCareWritingQueue'
 import {
+  SITE_CARE_BACK_DESTINATION_RULES,
+  SITE_CARE_PROSPECTS_BACK_DESTINATION,
+  SITE_CARE_PROSPECTS_LABEL,
   SITE_CARE_SECTION_PATH,
   SITE_CARE_SITES_PATH,
   SITE_CARE_WRITING_QUEUE_QUERY,
@@ -320,6 +326,7 @@ const isCarePlanFormOpen: Ref<boolean> = ref(false)
 const carePlanMonthlyEuros: Ref<number | null> = ref(null)
 const removeConfirmModal: Ref<UiConfirmModalHandle | null> = ref(null)
 const stopCarePlanConfirmModal: Ref<UiConfirmModalHandle | null> = ref(null)
+const backDestination: Ref<SiteCareBackDestination> = ref<SiteCareBackDestination>(SITE_CARE_PROSPECTS_BACK_DESTINATION)
 
 const pageTitle: ComputedRef<string> = computed(
   (): string => `${site.value?.business_name ?? 'Un prospect'} · DevLeadHunter`,
@@ -451,6 +458,27 @@ const stopCarePlanConfirmMessage: ComputedRef<string> = computed(
 )
 
 useSeoMeta({ title: pageTitle })
+
+/**
+ * Where « back » leads: the page just left in the dashboard (the assistant, the watch…), else « Mes prospects ».
+ * Another site's sheet, left by « Site suivant », leads to the list rather than to the previous site.
+ * @returns The page to go back to and its name.
+ */
+function readBackDestination(): SiteCareBackDestination {
+  const previousPath: unknown = window.history.state?.back
+  if (typeof previousPath !== 'string' || previousPath.startsWith(SITE_CARE_SITES_PATH)) {
+    return SITE_CARE_PROSPECTS_BACK_DESTINATION
+  }
+  if (previousPath === SITE_CARE_SECTION_PATH || previousPath.startsWith(`${SITE_CARE_SECTION_PATH}?`)) {
+    return { to: previousPath, label: SITE_CARE_PROSPECTS_LABEL, shouldGoBackInHistory: true }
+  }
+  const matchingRule: SiteCareBackDestinationRule | undefined = SITE_CARE_BACK_DESTINATION_RULES.find(
+    (rule: SiteCareBackDestinationRule): boolean => previousPath.startsWith(rule.pathPrefix),
+  )
+  return matchingRule === undefined
+    ? SITE_CARE_PROSPECTS_BACK_DESTINATION
+    : { to: previousPath, label: matchingRule.label, shouldGoBackInHistory: true }
+}
 
 /** Forget everything about the site shown before, so nothing of it lingers on the next one. */
 function resetPage(): void {
@@ -728,12 +756,14 @@ watch(
   (): number | null => siteId.value,
   async (): Promise<void> => {
     resetPage()
+    backDestination.value = readBackDestination()
     scrollToTop()
     await loadSite()
   },
 )
 
 onMounted(async (): Promise<void> => {
+  backDestination.value = readBackDestination()
   await loadSite()
 })
 </script>

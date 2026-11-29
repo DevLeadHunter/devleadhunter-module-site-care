@@ -41,6 +41,7 @@ class SiteCareSite(Base):
         checked_at: When it was last checked.
         page_slug: The address of the page prepared for its owner, unguessable.
         page_opened_at: When a visitor first opened that page.
+        page_last_opened_at: When a visitor last opened that page.
         page_open_count: How many times it was opened.
         written_at: When the first message left.
         last_email_log_id: The core's log of the last message sent.
@@ -80,6 +81,7 @@ class SiteCareSite(Base):
 
     page_slug: Mapped[str] = mapped_column(String(160), nullable=False, unique=True, index=True)
     page_opened_at: Mapped[datetime | None] = mapped_column(nullable=True)
+    page_last_opened_at: Mapped[datetime | None] = mapped_column(nullable=True)
     page_open_count: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
 
     written_at: Mapped[datetime | None] = mapped_column(nullable=True)
