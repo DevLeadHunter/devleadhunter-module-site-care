@@ -65,6 +65,9 @@ présentation dans Google). « Chercher son email » lit en plus la page de cont
 
 Un site trop lent à répondre est rangé « à revoir », jamais annoncé comme disparu.
 
+Le nettoyage d'un site piraté (190 € par défaut) devient « nettoyage, sécurisation et mise à jour » (390 € par
+défaut) quand son PHP ou son logiciel n'a plus de correctifs de sécurité : la mise à jour referme la porte du pirate.
+
 Un piratage n'est retenu que sur des liens **cachés au visiteur** (bloc non affiché, de taille nulle ou poussé hors
 de l'écran) vers des sites de jeux d'argent ; le mot « casino » seul ne suffit pas. Un lien se reconnaît à son texte ou à
 son adresse : des mots de jeux en ligne en plusieurs langues, ou le nom d'une marque de paris turque, car les pirates

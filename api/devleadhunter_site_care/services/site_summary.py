@@ -93,6 +93,21 @@ class SiteSummary:
             None,
         )
 
+    def correction_of(self, point: SitePoint) -> CorrectionKey:
+        """
+        The correction that fixes a point of this site, the one whose price is named.
+
+        Args:
+            point: A point of the site.
+
+        Returns:
+            The point's correction; the cleaning of a hacked site comes with the update of its software when it is
+            left without security fixes.
+        """
+        if point.key == PointKey.HACKED and CorrectionKey.CLEANUP_WITH_UPDATE in self.corrections:
+            return CorrectionKey.CLEANUP_WITH_UPDATE
+        return POINT_BY_KEY[point.key].correction
+
     @property
     def has_security_issue(self) -> bool:
         """Whether a point to fix or to watch is a security matter: a hack, the padlock, PHP, a site software left behind."""
@@ -165,7 +180,9 @@ class SiteSummarizer:
         issues: list[SitePoint] = fixes + watches
         summary.kinds = list(dict.fromkeys(point.kind for point in issues if point.kind is not None))
         summary.also_words = cls._also_words(issues, lead)
-        summary.corrections = cls._corrections_of(fixes, watches)
+        summary.corrections = cls._corrections_of(
+            fixes, watches, has_outdated_software=summary.outdated_software is not None
+        )
         if not summary.corrections and lead is not None and summary.status == SiteStatus.TO_WRITE:
             summary.corrections = [POINT_BY_KEY[lead.key].correction]
         return summary
@@ -224,8 +241,17 @@ class SiteSummarizer:
         return words
 
     @staticmethod
-    def _corrections_of(fixes: list[SitePoint], watches: list[SitePoint]) -> list[CorrectionKey]:
-        """The corrections of the points to fix, plus the PHP move while its date is coming up."""
+    def _corrections_of(
+        fixes: list[SitePoint], watches: list[SitePoint], *, has_outdated_software: bool
+    ) -> list[CorrectionKey]:
+        """
+        The corrections of the points to fix, plus the PHP move while its date is coming up.
+
+        A hacked site whose software is left without security fixes gets its cleaning and its updates as one correction.
+        """
         needed: set[CorrectionKey] = {POINT_BY_KEY[point.key].correction for point in fixes}
         needed.update(POINT_BY_KEY[point.key].correction for point in watches if point.key == PointKey.PHP)
+        if CorrectionKey.CLEANUP in needed and has_outdated_software:
+            needed -= {CorrectionKey.CLEANUP, CorrectionKey.PHP, CorrectionKey.CMS}
+            needed.add(CorrectionKey.CLEANUP_WITH_UPDATE)
         return [correction for correction in CORRECTION_ORDER if correction in needed]

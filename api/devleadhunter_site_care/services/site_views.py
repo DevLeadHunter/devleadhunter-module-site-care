@@ -12,7 +12,7 @@ from models.email_log import EmailLog
 from models.prospect_db import ProspectDB
 from services.prospect_search.trade_catalog import TradeCatalog
 
-from devleadhunter_site_care.catalog import KIND_LABELS, KIND_TONES, POINT_BY_KEY, IssueKind, SiteStatus, SiteTab
+from devleadhunter_site_care.catalog import KIND_LABELS, KIND_TONES, IssueKind, SiteStatus, SiteTab
 from devleadhunter_site_care.models.care_plan import SiteCarePlan
 from devleadhunter_site_care.models.sent_message import SiteCareSentMessage
 from devleadhunter_site_care.models.site import SiteCareSite
@@ -291,7 +291,7 @@ class SiteViews:
         """The price the first message names, None when the site has nothing worth a message."""
         if summary.lead is None or summary.status != SiteStatus.TO_WRITE:
             return None
-        return Money.label(settings.price_of(POINT_BY_KEY[summary.lead.key].correction))
+        return Money.label(settings.price_of(summary.correction_of(summary.lead)))
 
     def _state(
         self, site: SiteCareSite, tab: SiteTab, *, has_replied: bool, is_blocked: bool, is_under_care: bool

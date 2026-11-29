@@ -32,6 +32,7 @@ from devleadhunter_site_care.schemas.public_page import PublicPage
 from devleadhunter_site_care.services.owner_settings_service import owner_settings_service
 from devleadhunter_site_care.services.site_reader import HiddenGamblingLink
 from devleadhunter_site_care.services.site_service import site_service
+from devleadhunter_site_care.services.site_views import site_views
 
 _TAG: str = "🛠️ Entretien de sites"
 _RAISED_AT: datetime = datetime(2026, 11, 28, 14, 43)
@@ -230,7 +231,7 @@ class TestTheFirstMessageFromANotification:
         assert any("« Ce site a peut-être été piraté »" in fact for fact in request.brief.facts)
         assert any("je referme cet accès" in fact for fact in request.brief.facts)
         assert not any("ne les voit pas" in fact for fact in request.brief.facts)
-        assert request.brief.offer is not None and "390 €" in request.brief.offer
+        assert request.brief.offer is not None and "190 €" in request.brief.offer
         assert request.brief.link_url is not None and request.brief.link_url.endswith(f"/bilan/{site.page_slug}")
         assert request.brief.fallback.subject
 
@@ -319,6 +320,41 @@ class TestTheHackedSiteWithAnOldVersion:
         )
         assert any("en passant votre site sur une version de PHP suivie" in fact for fact in request.brief.facts)
         assert any("la mise à jour fait partie de la correction" in rule for rule in request.brief.instructions)
+        assert request.brief.offer is not None and "390 €" in request.brief.offer
+
+    def test_the_cleaning_alone_and_the_cleaning_with_the_update_each_have_their_price(
+        self, db: Session, owner: User
+    ) -> None:
+        hacked = _site(
+            db,
+            owner,
+            "Bellanger Électricité",
+            "bellanger-electricite.test",
+            gambling_links=["bahis.example"],
+            has_hidden_gambling_link=True,
+        )
+        hacked_with_old_php = _site(
+            db,
+            owner,
+            "Garage Fabre",
+            "garage-fabre.test",
+            gambling_links=["bahis.example"],
+            has_hidden_gambling_link=True,
+            powered_by="PHP/7.4.33",
+        )
+        settings = owner_settings_service.get(db, owner.id)
+
+        cleaning = site_views.detail(db, hacked, settings)
+        cleaning_with_update = site_views.detail(db, hacked_with_old_php, settings)
+
+        assert (cleaning.price_label, [(line.label, line.price_label) for line in cleaning.offer]) == (
+            "190 €",
+            [("Nettoyage et sécurisation du site après piratage", "190 €")],
+        )
+        assert (
+            cleaning_with_update.price_label,
+            [(line.label, line.price_label) for line in cleaning_with_update.offer],
+        ) == ("390 €", [("Nettoyage, sécurisation et mise à jour du site après piratage", "390 €")])
 
     def test_the_page_shows_the_photograph_its_notification_took_and_a_search_anyone_can_do(
         self, db: Session, owner: User

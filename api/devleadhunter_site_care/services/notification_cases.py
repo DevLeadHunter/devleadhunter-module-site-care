@@ -28,7 +28,7 @@ from core.product_modules.notification_detail import (
     StoredNotification,
 )
 
-from devleadhunter_site_care.catalog import KIND_LABELS, KIND_TONES, POINT_BY_KEY, IssueKind, PointKey
+from devleadhunter_site_care.catalog import KIND_LABELS, KIND_TONES, IssueKind, PointKey
 from devleadhunter_site_care.models.site import SiteCareSite
 from devleadhunter_site_care.services.hidden_links_page import hidden_links_page
 from devleadhunter_site_care.services.owner_settings_service import OwnerSettings, owner_settings_service
@@ -292,7 +292,7 @@ class SiteNotificationCases:
         if site.phone:
             facts.append(NotificationFact(label="Téléphone", value=site.phone))
         if point is not None and point.kind is not None:
-            price_cents: int | None = settings.price_of(POINT_BY_KEY[point.key].correction)
+            price_cents: int | None = settings.price_of(summary.correction_of(point))
             facts.append(NotificationFact(label="Prix de la correction", value=Money.label(price_cents)))
         others: list[str] = [
             KIND_LABELS[other.kind] + (f" ({other.tech})" if other.tech else "")

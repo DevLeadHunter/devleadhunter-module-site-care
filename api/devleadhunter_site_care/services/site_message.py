@@ -290,7 +290,7 @@ class SiteMessageWriter:
 
     def _lead_price_cents(self, lead: SitePoint) -> int | None:
         """The price of the correction that fixes the leading point."""
-        return self._settings.price_of(POINT_BY_KEY[lead.key].correction)
+        return self._settings.price_of(self._summary.correction_of(lead))
 
     def _price_sentence(self, lead: SitePoint) -> str:
         """What the correction costs, said before anything starts."""

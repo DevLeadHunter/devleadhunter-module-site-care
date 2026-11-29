@@ -569,7 +569,7 @@ type CarePlanListResponse = {
 ```ts
 type Settings = {
   prices: {
-    key: 'cleanup' | 'php' | 'cms' | 'https' | 'mail' | 'search' | 'touchup' | 'mobile'
+    key: 'cleanup' | 'cleanup_update' | 'php' | 'cms' | 'https' | 'mail' | 'search' | 'touchup' | 'mobile'
     label: string
     price_cents: number | null // null pour une correction sur devis
   }[]
@@ -593,7 +593,10 @@ n'en a pas.
 
 ```json
 {
-  "prices": [ { "key": "cleanup", "label": "Nettoyage du site après piratage", "price_cents": 39000 } ],
+  "prices": [
+    { "key": "cleanup", "label": "Nettoyage et sécurisation du site après piratage", "price_cents": 19000 },
+    { "key": "cleanup_update", "label": "Nettoyage, sécurisation et mise à jour du site après piratage", "price_cents": 39000 }
+  ],
   "monthly_price_cents": 10000,
   "trigger": "fix",
   "points": [ { "key": "https", "family_label": "Sécurité", "label": "Cadenas de sécurité (https)", "is_enabled": true } ],

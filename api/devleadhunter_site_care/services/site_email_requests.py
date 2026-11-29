@@ -10,7 +10,7 @@ from sqlalchemy.orm import Session
 
 from core.product_modules.notification_detail import ProspectEmailBrief, ProspectEmailSender, WrittenProspectEmail
 
-from devleadhunter_site_care.catalog import POINT_BY_KEY, PointKey
+from devleadhunter_site_care.catalog import PointKey
 from devleadhunter_site_care.models.site import SiteCareSite
 from devleadhunter_site_care.services.owner_settings_service import OwnerSettings
 from devleadhunter_site_care.services.send_service import send_service
@@ -96,7 +96,7 @@ class SiteEmailRequests:
             summary.outdated_software if written_point.key == PointKey.HACKED else None
         )
         wording: LeadWording = LeadWordings.of(written_point, site.host, outdated_software=outdated_software)
-        price_cents: int | None = settings.price_of(POINT_BY_KEY[written_point.key].correction)
+        price_cents: int | None = settings.price_of(summary.correction_of(written_point))
         presenter = settings.presenter
         instructions: list[str] = [
             "Dis ce qui a été vu en une phrase simple, puis ce que cela risque de lui coûter s’il ne fait rien, "

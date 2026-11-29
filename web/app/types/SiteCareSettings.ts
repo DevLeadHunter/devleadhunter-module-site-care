@@ -1,6 +1,15 @@
 import type { SiteCarePointKey } from './SiteCareSite'
 
-export type SiteCarePriceKey = 'cleanup' | 'php' | 'cms' | 'https' | 'mail' | 'search' | 'touchup' | 'mobile'
+export type SiteCarePriceKey =
+  | 'cleanup'
+  | 'cleanup_update'
+  | 'php'
+  | 'cms'
+  | 'https'
+  | 'mail'
+  | 'search'
+  | 'touchup'
+  | 'mobile'
 
 /** The price of one correction; `price_cents` is null for a correction quoted case by case. */
 export type SiteCarePrice = {

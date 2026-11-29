@@ -61,6 +61,7 @@ class CorrectionKey(StrEnum):
     """A fixed-price correction the module offers."""
 
     CLEANUP = "cleanup"
+    CLEANUP_WITH_UPDATE = "cleanup_update"
     PHP = "php"
     CMS = "cms"
     HTTPS = "https"
@@ -204,7 +205,10 @@ POINT_BY_KEY: dict[PointKey, PointDefinition] = {point.key: point for point in P
 POINT_KEY_VALUES: frozenset[str] = frozenset(key.value for key in PointKey)
 
 CORRECTIONS: tuple[CorrectionDefinition, ...] = (
-    CorrectionDefinition(CorrectionKey.CLEANUP, "Nettoyage du site après piratage", 39000),
+    CorrectionDefinition(CorrectionKey.CLEANUP, "Nettoyage et sécurisation du site après piratage", 19000),
+    CorrectionDefinition(
+        CorrectionKey.CLEANUP_WITH_UPDATE, "Nettoyage, sécurisation et mise à jour du site après piratage", 39000
+    ),
     CorrectionDefinition(CorrectionKey.PHP, "Passage à une version de PHP suivie", 19000),
     CorrectionDefinition(CorrectionKey.CMS, "Mise à jour du site et de ses extensions", 19000),
     CorrectionDefinition(CorrectionKey.HTTPS, "Mise en place du cadenas (https)", 9000),
@@ -281,6 +285,7 @@ WATCH_LEAD_ORDER: tuple[PointKey, ...] = (
 )
 # Corrections are offered in this order, the most pressing first.
 CORRECTION_ORDER: tuple[CorrectionKey, ...] = (
+    CorrectionKey.CLEANUP_WITH_UPDATE,
     CorrectionKey.CLEANUP,
     CorrectionKey.HTTPS,
     CorrectionKey.PHP,
