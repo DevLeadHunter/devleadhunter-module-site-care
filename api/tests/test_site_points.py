@@ -137,6 +137,12 @@ class TestHackedPage:
                 "bahis",
             ),
             (
+                '<h1>Garage Fabre</h1><div style="position:absolute; left:-8232px"><p>Le casino du mois</p></div>'
+                '<div style="position:absolute; left:-7766px"><p>Le meilleur casino</p>'
+                '<a href="https://bahis.example/">bahis siteleri</a></div>',
+                "casino",
+            ),
+            (
                 '<h1>Garage Fabre</h1><div style="display:none"><a href="https://bahis.example/">casino bahis</a></div>',
                 None,
             ),
@@ -146,7 +152,7 @@ class TestHackedPage:
                 None,
             ),
         ],
-        ids=["off-screen", "word-also-shown", "not-drawn", "no-latin-word"],
+        ids=["off-screen", "word-also-shown", "word-also-in-a-block-without-link", "not-drawn", "no-latin-word"],
     )
     def test_the_word_to_search_is_one_only_the_hidden_text_holds_and_a_page_search_finds(
         self, html: str, expected_word: str | None

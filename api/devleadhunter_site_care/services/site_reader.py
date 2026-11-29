@@ -495,17 +495,13 @@ class HomePageFacts:
         link_positions: list[int] = [position for position, _ in cls._outside_gambling_links(html, host)]
         if not link_positions:
             return []
-        outermost_blocks: list[HiddenBlock] = []
-        for block in cls._hidden_blocks(html):
-            holds_a_gambling_link: bool = any(
-                block.start <= position < block.content_end for position in link_positions
-            )
-            is_inside_a_kept_block: bool = any(
-                kept_block.start <= block.start < kept_block.content_end for kept_block in outermost_blocks
-            )
-            if holds_a_gambling_link and not is_inside_a_kept_block:
-                outermost_blocks.append(block)
-        return outermost_blocks
+        return cls._outermost_blocks(
+            [
+                block
+                for block in cls._hidden_blocks(html)
+                if any(block.start <= position < block.content_end for position in link_positions)
+            ]
+        )
 
     @classmethod
     def hidden_gambling_word(cls, html: str, host: str) -> str | None:
@@ -519,14 +515,13 @@ class HomePageFacts:
         Returns:
             The word (« casino »), None when the hidden blocks are not drawn at all or hold no such word.
         """
-        hidden_blocks: list[HiddenBlock] = cls.hidden_gambling_blocks(html, host)
         searchable_text: str = " ".join(
             cls.visible_text(html[block.content_start : block.content_end])
-            for block in hidden_blocks
+            for block in cls.hidden_gambling_blocks(html, host)
             if block.is_found_by_page_search
         ).lower()
         page_without_hidden_blocks: str = html
-        for block in reversed(hidden_blocks):
+        for block in reversed(cls._outermost_blocks(cls._hidden_blocks(html))):
             page_without_hidden_blocks = (
                 page_without_hidden_blocks[: block.start] + page_without_hidden_blocks[block.content_end :]
             )
@@ -595,6 +590,18 @@ class HomePageFacts:
                 )
             )
         return blocks
+
+    @staticmethod
+    def _outermost_blocks(blocks: list[HiddenBlock]) -> list[HiddenBlock]:
+        """The blocks no other block of the list holds, in the page's order."""
+        outermost_blocks: list[HiddenBlock] = []
+        for block in blocks:
+            is_inside_a_kept_block: bool = any(
+                kept_block.start <= block.start < kept_block.content_end for kept_block in outermost_blocks
+            )
+            if not is_inside_a_kept_block:
+                outermost_blocks.append(block)
+        return outermost_blocks
 
     @staticmethod
     def _end_of_element(html: str, tag: str, content_start: int) -> int:
