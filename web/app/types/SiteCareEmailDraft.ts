@@ -16,6 +16,7 @@ export type SiteCareEmailDraft = {
   subject: string
   body: string
   is_written_by_model: boolean
+  signature_name: string | null
 }
 
 export type SiteCareEmailDraftFailure = {
@@ -27,6 +28,11 @@ export type SiteCareEmailDraftRewrite = {
   feedback: string
   previous_subject: string
   previous_body: string
+}
+
+/** A new email asked in place of the one kept for the site. */
+export type SiteCareEmailDraftRenewal = {
+  rewrite: true
 }
 
 export type SiteCareEmailDraftListeners = {

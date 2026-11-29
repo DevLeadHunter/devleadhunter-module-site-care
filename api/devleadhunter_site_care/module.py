@@ -84,6 +84,7 @@ class SiteCareModule(ProductModule):
         "add_site_care_tables",
         "add_site_care_open_map_search",
         "add_site_care_page_last_opened_at",
+        "add_site_care_email_draft",
     )
 
     def load(self) -> None:

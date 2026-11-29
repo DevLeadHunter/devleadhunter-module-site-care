@@ -1,4 +1,6 @@
 import type { ApiServerSentEvent } from '~/services/api'
+import type { NotificationCaseScreenshots } from '~/services/notificationsService'
+import type { EmailDraftChanges, EmailDraftListeners, EmailDraftSource } from '~/types/EmailDraft'
 import type { ModuleAssistantHome, ModuleAssistantPastExchange } from '~/types/ModuleAssistant'
 import type { SiteCareAssistantAnswer } from '../types/SiteCareAssistant'
 import type {
@@ -12,6 +14,7 @@ import type {
   SiteCareEmailDraftListeners,
   SiteCareEmailDraftProgress,
   SiteCareEmailDraftRecipient,
+  SiteCareEmailDraftRenewal,
   SiteCareEmailDraftRewrite,
 } from '../types/SiteCareEmailDraft'
 import type { SiteCareSearch, SiteCareSearchCreatePayload, SiteCareSearchOptions } from '../types/SiteCareSearch'
@@ -102,7 +105,7 @@ export class SiteCareService {
   /**
    * Follow a site's first email while the AI writes it, word by word.
    * @param siteId - The site.
-   * @param rewrite - The email the owner did not keep and why, null for the first one.
+   * @param rewrite - The email the owner did not keep and why, or a new one asked; null for the one kept, else the first.
    * @param listeners - Told who it goes to, the text as it grows, then the email to read again.
    * @param signal - Stops following, and the writing with it.
    * @returns A promise resolved once the email is written.
@@ -110,7 +113,7 @@ export class SiteCareService {
    */
   static async followSiteEmailDraft(
     siteId: number,
-    rewrite: SiteCareEmailDraftRewrite | null,
+    rewrite: SiteCareEmailDraftRewrite | SiteCareEmailDraftRenewal | null,
     listeners: SiteCareEmailDraftListeners,
     signal: AbortSignal,
   ): Promise<void> {
@@ -138,6 +141,51 @@ export class SiteCareService {
     if (failureDetail !== null) {
       throw new Error(failureDetail)
     }
+  }
+
+  /**
+   * Keep the owner's changes to the email kept for a site, so its sheet shows them again.
+   * @param siteId - The site.
+   * @param email - The subject and the text as they were left.
+   * @returns A promise resolved once the changes are kept.
+   */
+  static async saveSiteEmailDraft(siteId: number, email: EmailDraftChanges): Promise<void> {
+    await ApiClient.put(`${SITE_CARE_API_BASE}/sites/${siteId}/email-draft`, email)
+  }
+
+  /**
+   * Where a site's first email is written by the AI, kept and sent, for the views that follow it.
+   * @param siteId - The site.
+   * @param onSent - Given the sheet once the email left or was planned.
+   * @returns The site's email source.
+   */
+  static siteEmailSource(siteId: number, onSent: (sentSite: SiteCareSiteDetail) => void): EmailDraftSource {
+    return {
+      followDraft: (shouldRewrite: boolean, listeners: EmailDraftListeners, signal: AbortSignal): Promise<void> =>
+        SiteCareService.followSiteEmailDraft(siteId, shouldRewrite ? { rewrite: true } : null, listeners, signal),
+      saveDraft: (email: EmailDraftChanges): Promise<void> => SiteCareService.saveSiteEmailDraft(siteId, email),
+      send: async (email: EmailDraftChanges, sendAt: string | null): Promise<string> => {
+        const sentSite: SiteCareSiteDetail = await SiteCareService.sendMessage(siteId, {
+          with_page_link: true,
+          subject: email.subject,
+          body: email.body,
+          send_at: sendAt,
+        })
+        onSent(sentSite)
+        return sentSite.scheduled_message_label === null
+          ? `Mail envoyé à ${sentSite.email ?? sentSite.business_name}.`
+          : `Mail programmé pour ${sentSite.scheduled_message_label}.`
+      },
+    }
+  }
+
+  /**
+   * Read the photographs of a site its sheet shows; they are taken in the background when needed.
+   * @param siteId - The site.
+   * @returns The photographs, or that they are being taken, or why none could be.
+   */
+  static getSiteScreenshots(siteId: number): Promise<NotificationCaseScreenshots> {
+    return ApiClient.get<NotificationCaseScreenshots>(`${SITE_CARE_API_BASE}/sites/${siteId}/screenshots`)
   }
 
   /**

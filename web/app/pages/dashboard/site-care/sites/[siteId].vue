@@ -40,24 +40,31 @@
         <SiteCareFindingCard
           v-if="step === 'finding'"
           :site="site"
+          :screenshots="screenshots"
           :is-rechecking="pendingAction === 'recheck'"
           :is-action-pending="pendingAction !== null"
           @recheck="recheckSite"
         />
 
-        <SiteCareMessageCard
-          v-else-if="step === 'message' && site.message !== null"
-          v-model:has-page-link="hasPageLink"
-          :business-name="site.business_name"
-          :email="site.email"
-          :message="site.message"
+        <SiteCareEmailEditorCard
+          v-else-if="step === 'message'"
+          v-model:subject="subject"
+          v-model:body="body"
+          :recipient-label="recipientLabel"
+          :signature-name="signatureName"
+          :is-written-by-model="isWrittenByModel"
+          :is-drafting="isDrafting"
+          :has-writing-started="hasWritingStarted"
+          :is-sending="isSending"
+          :draft-failure-message="draftFailureMessage"
           :page-url="site.page_url"
+          @rewrite="rewriteEmail"
         />
 
         <SiteCareOutcomeCard
           v-else-if="step === 'sent'"
-          :title="`Message envoyé à ${site.business_name}`"
-          description="Il passe dans « Écrits ». Son ouverture et la réponse s’affichent dans « Suivi des emails »."
+          :title="sentOutcomeTitle"
+          :description="sentOutcomeDescription"
         />
 
         <SiteCareOutcomeCard
@@ -139,7 +146,7 @@
               trailing-icon="i-lucide-arrow-right"
               @click="goToStep('message')"
             >
-              Relire le message
+              Écrire le message
             </SiteCareButton>
             <SiteCareButton
               v-else-if="isEmailMissing"
@@ -206,13 +213,63 @@
           </template>
 
           <template v-else-if="step === 'message'">
+            <p v-if="sendFailureMessage" class="text-sm leading-relaxed text-[var(--app-red)]" role="alert">
+              {{ sendFailureMessage }}
+            </p>
+            <div
+              v-if="sendTimeProposal !== null"
+              class="flex flex-col gap-2.5"
+              role="group"
+              aria-labelledby="site-care-send-time-question"
+            >
+              <div class="flex items-start gap-2">
+                <div class="flex min-w-0 flex-1 flex-col gap-0.5">
+                  <p id="site-care-send-time-question" class="text-[15px] font-medium text-[var(--app-ink)]">
+                    Programmer l’envoi pour {{ sendTimeProposal.suggested_label }} ?
+                  </p>
+                  <p class="text-sm text-[var(--app-ink-soft)]">
+                    Le soir, le dimanche ou un jour férié, un mail a moins de chances d’être lu.
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  class="flex h-9 w-9 shrink-0 cursor-pointer items-center justify-center rounded-lg text-[var(--app-ink-soft)] hover:bg-[var(--app-surface-2)] hover:text-[var(--app-ink)] pointer-coarse:size-11"
+                  aria-label="Fermer la proposition"
+                  :disabled="isSending"
+                  @click="dismissSendTimeProposal"
+                >
+                  <UIcon name="i-lucide-x" class="h-4 w-4" />
+                </button>
+              </div>
+              <SiteCareButton
+                variant="secondary"
+                size="large"
+                class="w-full"
+                :is-disabled="isSending"
+                :is-loading="isSending && !isSchedulingEmail"
+                @click="sendWrittenEmail(null)"
+              >
+                Envoyer maintenant
+              </SiteCareButton>
+              <SiteCareButton
+                size="large"
+                class="w-full"
+                leading-icon="i-lucide-calendar-clock"
+                :is-disabled="isSending"
+                :is-loading="isSending && isSchedulingEmail"
+                @click="sendWrittenEmail(sendTimeProposal.suggested_send_at)"
+              >
+                Programmer
+              </SiteCareButton>
+            </div>
             <SiteCareButton
+              v-else
               size="large"
               class="w-full"
               leading-icon="i-lucide-send"
-              :is-disabled="pendingAction !== null || !site.can_send"
-              :is-loading="pendingAction === 'send'"
-              @click="sendMessage"
+              :is-disabled="!canSend || !site.can_send"
+              :is-loading="isSending || isCheckingSendTime"
+              @click="sendWrittenEmailOrProposeLater"
             >
               Envoyer par email
             </SiteCareButton>
@@ -221,7 +278,7 @@
               size="large"
               class="w-full"
               leading-icon="i-lucide-arrow-left"
-              :is-disabled="pendingAction !== null"
+              :is-disabled="isSending"
               @click="goToStep('finding')"
             >
               Revenir au constat
@@ -273,7 +330,8 @@
 <script lang="ts" setup>
 import type { ComputedRef, Ref } from 'vue'
 import type { RouteLocationRaw } from 'vue-router'
-import type { UseDashboardScrollReturn, UseToastReturn } from '~/types/Composables'
+import type { NotificationCaseScreenshots } from '~/services/notificationsService'
+import type { UseDashboardScrollReturn, UseEmailDraftReturn, UseToastReturn } from '~/types/Composables'
 import type { UiConfirmModalHandle } from '~/types/UiConfirmModal'
 import type { UseSiteCareWritingQueueReturn } from '../../../../composables/useSiteCareWritingQueue'
 import type { SiteCareBackDestination, SiteCareBackDestinationRule } from '../../../../types/SiteCareBackLink'
@@ -286,8 +344,9 @@ import type {
   SiteCareSitePageStep,
   SiteCareSiteWritingStep,
 } from '../../../../types/SiteCareSitePage'
-import { computed, onMounted, ref, watch } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useDashboardScroll } from '~/composables/useDashboardScroll'
+import { useEmailDraft } from '~/composables/useEmailDraft'
 import { useToast } from '~/composables/useToast'
 import { formatEuros } from '~/utils/currency'
 import { formatLongMonthDate } from '~/utils/date'
@@ -310,8 +369,34 @@ const route: ReturnType<typeof useRoute> = useRoute()
 const toast: UseToastReturn = useToast()
 const { scrollToTop }: UseDashboardScrollReturn = useDashboardScroll()
 const { queuedSiteIds, ensureQueue }: UseSiteCareWritingQueueReturn = useSiteCareWritingQueue()
+const {
+  recipientLabel,
+  subject,
+  body,
+  isWrittenByModel,
+  signatureName,
+  isDrafting,
+  hasWritingStarted,
+  isSending,
+  isSchedulingEmail,
+  isCheckingSendTime,
+  sendTimeProposal,
+  draftFailureMessage,
+  sendFailureMessage,
+  canSend,
+  followEmail,
+  rewriteEmail,
+  saveChangesAndStopFollowing,
+  sendOrProposeLater,
+  send,
+  dismissSendTimeProposal,
+}: UseEmailDraftReturn = useEmailDraft()
 
 const CENTS_PER_EURO: number = 100
+
+const SCREENSHOT_POLL_INTERVAL_MS: number = 5000
+
+const SCREENSHOT_POLL_LIMIT: number = 48
 
 const WRITING_STEPS: SiteCareSiteWritingStep[] = ['finding', 'message']
 
@@ -328,7 +413,8 @@ const OUTCOME_STEP_TITLES: Record<SiteCareSiteOutcomeStep, string> = {
 const site: Ref<SiteCareSiteDetail | null> = ref(null)
 const isLoadingSite: Ref<boolean> = ref(true)
 const step: Ref<SiteCareSitePageStep> = ref('finding')
-const hasPageLink: Ref<boolean> = ref(false)
+const screenshots: Ref<NotificationCaseScreenshots | null> = ref(null)
+const sentLabel: Ref<string | null> = ref(null)
 const pendingAction: Ref<SiteCareSiteAction | null> = ref(null)
 const actionFailureMessage: Ref<string | null> = ref(null)
 const isEmailFormOpen: Ref<boolean> = ref(false)
@@ -339,6 +425,9 @@ const carePlanMonthlyEuros: Ref<number | null> = ref(null)
 const removeConfirmModal: Ref<UiConfirmModalHandle | null> = ref(null)
 const stopCarePlanConfirmModal: Ref<UiConfirmModalHandle | null> = ref(null)
 const backDestination: Ref<SiteCareBackDestination> = ref<SiteCareBackDestination>(SITE_CARE_PROSPECTS_BACK_DESTINATION)
+
+let screenshotPollTimer: ReturnType<typeof setTimeout> | null = null
+let screenshotPollCount: number = 0
 
 const pageTitle: ComputedRef<string> = computed(
   (): string => `${site.value?.business_name ?? 'Un prospect'} · DevLeadHunter`,
@@ -411,6 +500,9 @@ const writingStepNumber: ComputedRef<number> = computed((): number => {
 
 const stepTitle: ComputedRef<string> = computed((): string => {
   const currentStep: SiteCareSitePageStep = step.value
+  if (currentStep === 'sent' && isEmailPlanned.value) {
+    return 'Message programmé'
+  }
   if (currentStep === 'sent' || currentStep === 'removed') {
     return OUTCOME_STEP_TITLES[currentStep]
   }
@@ -460,6 +552,20 @@ const carePlanSummary: ComputedRef<string | null> = computed((): string | null =
   return `${monthlyPrice} par mois, depuis le ${formatLongMonthDate(site.value.care_plan.started_at)}.`
 })
 
+const isEmailPlanned: ComputedRef<boolean> = computed(
+  (): boolean => (site.value?.scheduled_message_label ?? null) !== null,
+)
+
+const sentOutcomeTitle: ComputedRef<string> = computed(
+  (): string => sentLabel.value ?? `Message envoyé à ${site.value?.business_name ?? 'ce prospect'}`,
+)
+
+const sentOutcomeDescription: ComputedRef<string> = computed((): string =>
+  isEmailPlanned.value
+    ? 'Il part à l’heure prévue. Jusque-là, « Annuler l’envoi programmé » sur cette fiche l’arrête.'
+    : 'Il passe dans « Écrits ». Son ouverture et la réponse s’affichent dans « Suivi des emails ».',
+)
+
 const removeConfirmMessage: ComputedRef<string> = computed(
   (): string => `${site.value?.business_name ?? 'Ce prospect'} sort de vos prospects, et son site ne sera plus relu.`,
 )
@@ -494,9 +600,13 @@ function readBackDestination(): SiteCareBackDestination {
 
 /** Forget everything about the site shown before, so nothing of it lingers on the next one. */
 function resetPage(): void {
+  saveChangesAndStopFollowing()
+  stopScreenshotPolling()
+  screenshotPollCount = 0
+  screenshots.value = null
+  sentLabel.value = null
   site.value = null
   step.value = 'finding'
-  hasPageLink.value = false
   pendingAction.value = null
   actionFailureMessage.value = null
   isEmailFormOpen.value = false
@@ -534,6 +644,7 @@ async function loadSite(): Promise<void> {
     ])
     if (requestedSiteId === siteId.value) {
       showSite(loadedSite)
+      loadScreenshots()
     }
   } catch {
     if (requestedSiteId === siteId.value) {
@@ -553,8 +664,38 @@ async function loadSite(): Promise<void> {
 function showSite(shownSite: SiteCareSiteDetail): void {
   site.value = shownSite
   emailDraft.value = shownSite.email ?? ''
-  if (shownSite.page_url === null) {
-    hasPageLink.value = false
+}
+
+/** Stop looking again for the photographs being taken. */
+function stopScreenshotPolling(): void {
+  if (screenshotPollTimer !== null) {
+    clearTimeout(screenshotPollTimer)
+    screenshotPollTimer = null
+  }
+}
+
+/**
+ * Read the photographs of the site shown, and look again in a few seconds while they are being taken.
+ * @returns A promise resolved once the photographs are shown; a failure keeps what is shown.
+ */
+async function loadScreenshots(): Promise<void> {
+  const requestedSiteId: number | null = site.value?.id ?? null
+  stopScreenshotPolling()
+  if (requestedSiteId === null) {
+    return
+  }
+  const loadedScreenshots: NotificationCaseScreenshots | null = await SiteCareService.getSiteScreenshots(
+    requestedSiteId,
+  ).catch((): NotificationCaseScreenshots | null => screenshots.value)
+  if (requestedSiteId !== site.value?.id) {
+    return
+  }
+  screenshots.value = loadedScreenshots
+  if (loadedScreenshots?.status === 'pending' && screenshotPollCount < SCREENSHOT_POLL_LIMIT) {
+    screenshotPollTimer = setTimeout((): void => {
+      screenshotPollCount += 1
+      loadScreenshots()
+    }, SCREENSHOT_POLL_INTERVAL_MS)
   }
 }
 
@@ -564,6 +705,11 @@ function showSite(shownSite: SiteCareSiteDetail): void {
  */
 function goToStep(nextStep: SiteCareSitePageStep): void {
   actionFailureMessage.value = null
+  if (nextStep === 'message' && site.value !== null) {
+    followEmail(SiteCareService.siteEmailSource(site.value.id, showSiteIfStillShown))
+  } else if (step.value === 'message') {
+    saveChangesAndStopFollowing()
+  }
   step.value = nextStep
   scrollToTop()
 }
@@ -600,20 +746,45 @@ async function runSiteAction(
 }
 
 /**
- * Send the message to the prospect; a refusal of the API stays written in the card.
- * @returns A promise resolved once the message is sent, or the refusal is shown.
+ * Show a site the API returned after a send, unless the page moved on to another site meanwhile.
+ * @param sentSite - The site as the API returned it.
  */
-async function sendMessage(): Promise<void> {
-  const outcome: SiteCareSiteActionOutcome = await runSiteAction(
-    'send',
-    (actedSiteId: number): Promise<SiteCareSiteDetail> =>
-      SiteCareService.sendMessage(actedSiteId, { with_page_link: hasPageLink.value }),
-    'Le message n’est pas parti. Réessayez dans un instant.',
-  )
-  if (outcome.updatedSite !== null) {
-    goToStep('sent')
+function showSiteIfStillShown(sentSite: SiteCareSiteDetail): void {
+  if (sentSite.id === site.value?.id) {
+    showSite(sentSite)
   }
-  actionFailureMessage.value = outcome.failureMessage
+}
+
+/**
+ * Show what left, or when it will, once the email written by the AI was sent or planned for the site still shown.
+ * @param sentEmailLabel - What the send said, null when nothing left (the reason is shown in the card).
+ * @param sentSiteId - The site the email was written for.
+ */
+function showSentEmail(sentEmailLabel: string | null, sentSiteId: number | null): void {
+  if (sentEmailLabel === null || sentSiteId !== site.value?.id) {
+    return
+  }
+  sentLabel.value = sentEmailLabel
+  goToStep('sent')
+}
+
+/**
+ * Send the email written by the AI now when it is a good time, else propose the next morning first.
+ * @returns A promise resolved once the email left, or the proposal or the failure is shown.
+ */
+async function sendWrittenEmailOrProposeLater(): Promise<void> {
+  const sentSiteId: number | null = site.value?.id ?? null
+  showSentEmail(await sendOrProposeLater(), sentSiteId)
+}
+
+/**
+ * Send the email written by the AI now, or at the time accepted.
+ * @param sendAt - When to send it (the time the API proposed), null to send it now.
+ * @returns A promise resolved once the email left or was planned, or its failure is shown.
+ */
+async function sendWrittenEmail(sendAt: string | null): Promise<void> {
+  const sentSiteId: number | null = site.value?.id ?? null
+  showSentEmail(await send(sendAt), sentSiteId)
 }
 
 /**
@@ -793,5 +964,10 @@ watch(
 onMounted(async (): Promise<void> => {
   backDestination.value = readBackDestination()
   await loadSite()
+})
+
+onBeforeUnmount((): void => {
+  saveChangesAndStopFollowing()
+  stopScreenshotPolling()
 })
 </script>

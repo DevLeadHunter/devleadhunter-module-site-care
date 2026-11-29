@@ -70,6 +70,13 @@ class MessageView(BaseModel):
     paragraphs_with_link: list[str]
 
 
+class EvidenceView(BaseModel):
+    """What proves the point that leads the sheet: the links a hacked page hides, how to check it oneself."""
+
+    title: str
+    items: list[str]
+
+
 class SentMessageView(BaseModel):
     """A message that left about the site."""
 
@@ -102,6 +109,7 @@ class SiteDetail(SiteListItem):
     good_points: list[str] = Field(default_factory=list)
     good_line: str | None = None
     hidden_line: str | None = None
+    evidence: list[EvidenceView] = Field(default_factory=list)
     offer: list[OfferLineView] = Field(default_factory=list)
     monthly_label: str
     message: MessageView | None = None
@@ -166,7 +174,7 @@ class SiteSendBody(BaseModel):
 
     with_page_link: bool = False
     subject: str | None = Field(default=None, min_length=1, max_length=300)
-    body: str | None = Field(default=None, min_length=1, max_length=5000)
+    body: str | None = Field(default=None, min_length=1, max_length=12000)
     send_at: datetime | None = None
 
 

@@ -142,6 +142,7 @@ type SiteDetail = {
   good_points: string[] // les points bons, un par ligne : « Le cadenas », « Aucun piratage »
   good_line: string | null
   hidden_line: string | null
+  evidence: { title: string; items: string[] }[] // ce qui prouve le point en tête : liens cachés, Ctrl + F
   offer: { label: string; price_label: string }[]
   monthly_label: string
   message: { subject: string; paragraphs: string[]; paragraphs_with_link: string[] } | null
@@ -188,6 +189,9 @@ type SiteDetail = {
   "good_points": ["Le cadenas", "Le logiciel du site", "Aucun piratage", "L’adresse e-mail", "L’expéditeur des e-mails", "La protection du nom", "Le numéro de la fiche Google", "Le numéro cliquable", "L’année en bas de page", "La lecture sur téléphone", "La présentation dans Google"],
   "good_line": "11 points sont bons : le cadenas, le logiciel du site, aucun piratage, l’adresse e-mail, l’expéditeur des e-mails, la protection du nom, le numéro de la fiche Google, le numéro cliquable, l’année en bas de page, la lecture sur téléphone, la présentation dans Google.",
   "hidden_line": null,
+  "evidence": [
+    { "title": "Pour le vérifier vous-même", "items": ["Demandez à votre hébergeur quelle version de PHP fait tourner votre site."] }
+  ],
   "offer": [ { "label": "Passage à une version de PHP suivie", "price_label": "190 €" } ],
   "monthly_label": "100 € par mois",
   "message": {
@@ -237,7 +241,9 @@ type SiteDetail = {
 | `POST /site-care/sites/{id}/recheck` | | `SiteDetail` |
 | `POST /site-care/sites/{id}/send` | `SiteSendBody` : le message du module, ou un mail relu ailleurs (`subject` et `body`), maintenant ou à `send_at` | `SiteDetail` ; 409 avec la raison en `detail` quand l'envoi est refusé (dont « Un mail est programmé pour … ») |
 | `DELETE /site-care/sites/{id}/scheduled-email` | | `SiteDetail` (le message est de nouveau à écrire) ; 409 quand aucun mail n'attend de partir |
-| `POST /site-care/sites/{id}/email-draft/stream` | `SiteEmailDraftBody` : `{}` pour le premier mail, ou la remarque sur le précédent pour en écrire un autre | `text/event-stream` : `recipient` (`SiteEmailDraftRecipient`), des `progress` (`SiteEmailDraftProgress`), puis `draft` (`SiteEmailDraft`) ou `failure` (`SiteEmailDraftFailure`) ; 409 quand aucun mail ne peut partir |
+| `POST /site-care/sites/{id}/email-draft/stream` | `SiteEmailDraftBody` : `{}` pour le mail gardé (le premier mail quand aucun ne l'est), `rewrite` pour en écrire un autre, ou la remarque sur le précédent | `text/event-stream` : `recipient` (`SiteEmailDraftRecipient`), des `progress` (`SiteEmailDraftProgress`), puis `draft` (`SiteEmailDraft`) ou `failure` (`SiteEmailDraftFailure`) ; le mail gardé arrive tout de suite après `recipient`, sans `progress` ; 409 quand aucun mail ne peut partir |
+| `PUT /site-care/sites/{id}/email-draft` | `SiteEmailDraftChanges` : le mail gardé tel que l'utilisateur l'a retouché | 204 ; 409 quand aucun mail n'a été écrit |
+| `GET /site-care/sites/{id}/screenshots` | | `NotificationCaseScreenshots` du cœur : `pending` pendant la prise (la page relit toutes les 5 s), `ready` avec la photo du problème d'un site piraté puis l'ordinateur et le téléphone, `failed` avec la raison |
 | `DELETE /site-care/sites/{id}` | | 204 (le site sort de la liste) |
 
 ```ts
@@ -270,19 +276,27 @@ type SiteListResponse = {
 type SiteSendBody = {
   with_page_link?: boolean // false par défaut
   subject?: string | null // 1 à 300 caractères ; absent : le message du module
-  body?: string | null // 1 à 5000 caractères, paragraphes séparés par une ligne vide
+  body?: string | null // 1 à 12 000 caractères, paragraphes séparés par une ligne vide
   send_at?: string | null // UTC sans `Z` ; absent : envoi immédiat
 }
 
 type SiteEmailDraftBody = {
-  feedback?: string | null // 1 à 500 caractères ; absent : premier mail
+  rewrite?: boolean // true : un nouveau mail à la place du mail gardé
+  feedback?: string | null // 1 à 500 caractères ; absent : le mail gardé, sinon le premier mail
   previous_subject?: string
-  previous_body?: string
+  previous_body?: string // 12 000 caractères au plus
 }
+
+type SiteEmailDraftChanges = { subject: string; body: string } // 1 à 300 et 1 à 12 000 caractères
 
 type SiteEmailDraftRecipient = { recipient_email: string; recipient_name: string; signature_name: string | null }
 type SiteEmailDraftProgress = { subject: string; body: string } // le mail écrit jusque-là
-type SiteEmailDraft = { subject: string; body: string; is_written_by_model: boolean } // false : message du module
+type SiteEmailDraft = {
+  subject: string
+  body: string
+  is_written_by_model: boolean // false : message du module
+  signature_name: string | null // la signature par défaut ajoutée en bas, null sans signature
+}
 type SiteEmailDraftFailure = { detail: string }
 ```
 
@@ -302,7 +316,7 @@ event: progress
 data: {"subject":"La version de PHP de votre site","body":"Bonjour,"}
 
 event: draft
-data: {"subject":"La version de PHP de votre site","body":"Bonjour,\n\nLe site de Jardins Guillot tourne avec PHP 7.4, sans correctif de sécurité depuis 2022. La correction coûte 190 €.\n\nBonne journée,","is_written_by_model":true}
+data: {"subject":"La version de PHP de votre site","body":"Bonjour,\n\nLe site de Jardins Guillot tourne avec PHP 7.4, sans correctif de sécurité depuis 2022. La correction coûte 190 €.\n\nBonne journée,","is_written_by_model":true,"signature_name":"Signature principale"}
 ```
 
 ### Assistant

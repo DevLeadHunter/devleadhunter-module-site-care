@@ -7,7 +7,6 @@ export type SiteCareSiteOutcomeStep = 'sent' | 'removed'
 export type SiteCareSitePageStep = SiteCareSiteWritingStep | SiteCareSiteOutcomeStep
 
 export type SiteCareSiteAction =
-  | 'send'
   | 'cancel-scheduled-message'
   | 'find-email'
   | 'save-email'

@@ -5,6 +5,8 @@ The core closes every route (404) while the module is switched off.
 
 from __future__ import annotations
 
+from typing import Any
+
 from fastapi import APIRouter, Depends, HTTPException, Query, Response, status
 from fastapi.responses import StreamingResponse
 from sqlalchemy.orm import Session
@@ -13,8 +15,11 @@ from core.clock import naive_utc_now
 from core.database import get_db
 from core.server_sent_events import SERVER_SENT_EVENTS_HEADERS, server_sent_events
 from models.user import User
+from schemas.notification import NotificationScreenshotsOut
 from services.auth_service import get_current_active_user
+from services.case_screenshots_service import case_screenshots_service
 
+from devleadhunter_site_care import MODULE_KEY
 from devleadhunter_site_care.catalog import IssueKind, SiteTab
 from devleadhunter_site_care.models.site import SiteCareSite
 from devleadhunter_site_care.schemas.site import (
@@ -24,12 +29,14 @@ from devleadhunter_site_care.schemas.site import (
     SiteListResponse,
     SiteSendBody,
 )
-from devleadhunter_site_care.schemas.site_email import SiteEmailDraftBody
+from devleadhunter_site_care.schemas.site_email import SiteEmailDraftBody, SiteEmailDraftChanges
 from devleadhunter_site_care.services.care_plan_service import care_plan_service
 from devleadhunter_site_care.services.owner_settings_service import OwnerSettings, owner_settings_service
 from devleadhunter_site_care.services.send_service import send_service
 from devleadhunter_site_care.services.site_email_drafts import SiteEmailDrafts, site_email_drafts
 from devleadhunter_site_care.services.site_email_requests import SiteEmailRequest, SiteEmailRewrite, site_email_requests
+from devleadhunter_site_care.services.site_evidence import SiteEvidence
+from devleadhunter_site_care.services.site_points import SitePoint
 from devleadhunter_site_care.services.site_service import SiteCareError, site_service
 from devleadhunter_site_care.services.site_views import site_views
 from devleadhunter_site_care.services.watch_service import WatchDate, watch_service
@@ -200,8 +207,8 @@ async def stream_email_draft(
     """
     Have Claude write the site's first email, sent to the page step by step as server-sent events.
 
-    The events are ``recipient``, ``progress``, then ``draft`` or ``failure``. With a ``feedback``, Claude writes
-    another email in place of the one the owner did not keep.
+    The events are ``recipient``, ``progress``, then ``draft`` or ``failure``. The email kept for the site comes at
+    once; with ``rewrite`` or a ``feedback``, Claude writes another one in its place.
 
     Raises:
         HTTPException: 409 when no email can leave for the site, with the reason in French.
@@ -218,11 +225,52 @@ async def stream_email_draft(
     except SiteCareError as exc:
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(exc)) from exc
     signature_name: str | None = send_service.default_signature_name(db, current_user.id)
+    is_new_email_asked: bool = body.rewrite or rewrite is not None
+    kept_draft: dict[str, Any] | None = None if is_new_email_asked else SiteEmailDrafts.kept_draft_of(site)
     db.commit()
     return StreamingResponse(
-        server_sent_events(site_email_drafts.events(request, signature_name), SiteEmailDrafts.EVENT_NAMES),
+        server_sent_events(
+            site_email_drafts.events(request, signature_name, site_id=site.id, kept_draft=kept_draft),
+            SiteEmailDrafts.EVENT_NAMES,
+        ),
         media_type="text/event-stream",
         headers=SERVER_SENT_EVENTS_HEADERS,
+    )
+
+
+@router.put("/{site_id}/email-draft", status_code=status.HTTP_204_NO_CONTENT)
+async def save_email_draft(
+    site_id: int,
+    body: SiteEmailDraftChanges,
+    current_user: User = Depends(get_current_active_user),
+    db: Session = Depends(get_db),
+) -> Response:
+    """Keep the owner's changes to the email kept for the site; 409 when none was written."""
+    site: SiteCareSite = _owned_site(db, current_user, site_id)
+    try:
+        site_email_drafts.save_changes(db, site, subject=body.subject, body=body.body)
+    except SiteCareError as exc:
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(exc)) from exc
+    return Response(status_code=status.HTTP_204_NO_CONTENT)
+
+
+@router.get("/{site_id}/screenshots", response_model=NotificationScreenshotsOut)
+async def get_site_screenshots(
+    site_id: int,
+    current_user: User = Depends(get_current_active_user),
+    db: Session = Depends(get_db),
+) -> NotificationScreenshotsOut:
+    """The photographs of the site its sheet shows (its problem first when it is hacked), taken when needed."""
+    site: SiteCareSite = _owned_site(db, current_user, site_id)
+    settings: OwnerSettings = owner_settings_service.get(db, current_user.id)
+    lead: SitePoint | None = site_service.summary_of(site, settings.writing_rules).lead
+    return await case_screenshots_service.page_screenshots(
+        db,
+        user_id=current_user.id,
+        module_key=MODULE_KEY,
+        case_key=SiteEvidence.case_key(site),
+        website_url=site.website,
+        problem_view=SiteEvidence.problem_view_of(lead),
     )
 
 

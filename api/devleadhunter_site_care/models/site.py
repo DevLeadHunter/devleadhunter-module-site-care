@@ -43,6 +43,7 @@ class SiteCareSite(Base):
         page_opened_at: When a visitor first opened that page.
         page_last_opened_at: When a visitor last opened that page.
         page_open_count: How many times it was opened.
+        email_draft: The first email the AI wrote for the site, as the owner left it, kept until it leaves.
         written_at: When the first message left.
         last_email_log_id: The core's log of the last message sent.
         archived_at: When the owner took it out of the list.
@@ -84,6 +85,7 @@ class SiteCareSite(Base):
     page_last_opened_at: Mapped[datetime | None] = mapped_column(nullable=True)
     page_open_count: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
 
+    email_draft: Mapped[dict[str, Any] | None] = mapped_column(JSON, nullable=True)
     written_at: Mapped[datetime | None] = mapped_column(nullable=True)
     last_email_log_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
     archived_at: Mapped[datetime | None] = mapped_column(nullable=True)

@@ -18,6 +18,7 @@ from devleadhunter_site_care.models.sent_message import SiteCareSentMessage
 from devleadhunter_site_care.models.site import SiteCareSite
 from devleadhunter_site_care.schemas.site import (
     CarePlanBrief,
+    EvidenceView,
     MessageView,
     OfferLineView,
     SentMessageView,
@@ -34,6 +35,7 @@ from devleadhunter_site_care.services.address_doubt_wording import AddressDoubtW
 from devleadhunter_site_care.services.care_plan_service import care_plan_service
 from devleadhunter_site_care.services.owner_settings_service import OwnerSettings
 from devleadhunter_site_care.services.send_service import FIRST_MESSAGE, send_service
+from devleadhunter_site_care.services.site_evidence import SiteEvidence
 from devleadhunter_site_care.services.site_message import Money, OutgoingMessage, SheetLines, SiteMessageWriter
 from devleadhunter_site_care.services.site_points import SitePoint
 from devleadhunter_site_care.services.site_service import SiteListing, site_service
@@ -164,6 +166,9 @@ class SiteViews:
             good_points=SheetLines.good_points(summary),
             good_line=SheetLines.good_line(summary),
             hidden_line=SheetLines.hidden_line(summary),
+            evidence=[
+                EvidenceView(title=proof.title, items=proof.items) for proof in SiteEvidence.of(site, summary.lead)
+            ],
             offer=[
                 OfferLineView(label=line.label, price_label=Money.label(line.price_cents))
                 for line in SiteSummarizer.offer_lines(summary.corrections, settings.prices)

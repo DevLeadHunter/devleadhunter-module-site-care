@@ -86,6 +86,12 @@ export type SiteCareOfferLine = {
   price_label: string
 }
 
+/** What proves the point that leads the sheet: the links a hacked page hides, how to check it oneself. */
+export type SiteCareEvidence = {
+  title: string
+  items: string[]
+}
+
 export type SiteCareMessage = {
   subject: string
   paragraphs: string[]
@@ -118,6 +124,7 @@ export type SiteCareSiteDetail = SiteCareSiteListItem & {
   good_points: string[]
   good_line: string | null
   hidden_line: string | null
+  evidence: SiteCareEvidence[]
   offer: SiteCareOfferLine[]
   monthly_label: string
   message: SiteCareMessage | null

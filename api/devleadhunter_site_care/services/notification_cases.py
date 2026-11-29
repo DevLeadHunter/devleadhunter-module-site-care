@@ -21,7 +21,6 @@ from core.product_modules.notification_detail import (
     NotificationDetail,
     NotificationEmailAction,
     NotificationEmailRequest,
-    NotificationEvidence,
     NotificationFact,
     NotificationLink,
     NotificationProblemView,
@@ -35,13 +34,12 @@ from devleadhunter_site_care.services.hidden_links_page import hidden_links_page
 from devleadhunter_site_care.services.owner_settings_service import OwnerSettings, owner_settings_service
 from devleadhunter_site_care.services.send_service import send_service
 from devleadhunter_site_care.services.site_email_requests import SiteEmailRequest, site_email_requests
+from devleadhunter_site_care.services.site_evidence import SiteEvidence
 from devleadhunter_site_care.services.site_message import Money, OutgoingMessage
 from devleadhunter_site_care.services.site_points import FrenchDates, SitePoint
-from devleadhunter_site_care.services.site_reader import HiddenGamblingLink, SiteReading
 from devleadhunter_site_care.services.site_service import SiteCareError, site_service
 from devleadhunter_site_care.services.site_summary import SiteSummary
 from devleadhunter_site_care.services.site_views import site_views
-from devleadhunter_site_care.services.site_wording import LeadWordings
 
 
 class NotificationKind:
@@ -66,7 +64,6 @@ class SiteNotificationCases:
 
     SITE_PATH: ClassVar[re.Pattern[str]] = re.compile(r"^/dashboard/site-care/sites/(\d+)")
     SITE_OPEN_LABEL: ClassVar[str] = "Voir la fiche du site"
-    HIDDEN_LINKS_VIEW_LABEL: ClassVar[str] = "Ce qui est caché dans la page d’accueil"
     _EMAIL_SOURCE_LABELS: ClassVar[dict[str, str]] = {
         "listing": "trouvée dans la fiche de l’entreprise",
         "site": "trouvée sur son site",
@@ -76,7 +73,7 @@ class SiteNotificationCases:
     @staticmethod
     def case_key(site: SiteCareSite) -> str:
         """The key of a site's case within a notification."""
-        return f"site-{site.id}"
+        return SiteEvidence.case_key(site)
 
     def detail(self, db: Session, notification: StoredNotification) -> NotificationDetail | None:
         """
@@ -104,9 +101,9 @@ class SiteNotificationCases:
             summary=self._summary_of(point, notified.kind, notification, site),
             facts=self._facts_of(db, site, summary, point, settings),
             links=[NotificationLink(label="Ouvrir le site", url=site.website)],
-            evidence=self._evidence_of(site, point),
+            evidence=SiteEvidence.of(site, point),
             website_url=site.website,
-            problem_view=self._problem_view_of(point),
+            problem_view=SiteEvidence.problem_view_of(point),
             open_url=f"/dashboard/site-care/sites/{site.id}",
             email=self._email_action_of(db, site, settings),
         )
@@ -305,36 +302,6 @@ class SiteNotificationCases:
         if others:
             facts.append(NotificationFact(label="Autres points à corriger", value=", ".join(others)))
         return facts
-
-    @staticmethod
-    def _evidence_of(site: SiteCareSite, point: SitePoint | None) -> list[NotificationEvidence]:
-        """What proves the case: the gambling links the home page hides, with their words, and how to check it."""
-        evidence: list[NotificationEvidence] = []
-        if point is not None and point.key == PointKey.HACKED and site.reading:
-            hidden_links: list[HiddenGamblingLink] = SiteReading.from_json(site.reading).hidden_gambling_links
-            if hidden_links:
-                evidence.append(
-                    NotificationEvidence(
-                        title="Liens de jeux d’argent cachés dans sa page d’accueil",
-                        items=[
-                            f"« {link.words} » → {link.address}" if link.words else link.address
-                            for link in hidden_links
-                        ],
-                    )
-                )
-        if point is not None and point.kind is not None:
-            evidence.append(
-                NotificationEvidence(
-                    title="Pour le vérifier vous-même", items=[LeadWordings.of(point, site.host).proof_sentence]
-                )
-            )
-        return evidence
-
-    def _problem_view_of(self, point: SitePoint | None) -> NotificationProblemView | None:
-        """What the core photographs to show the case's problem: the hidden casino links of a hacked site."""
-        if point is None or point.key != PointKey.HACKED:
-            return None
-        return NotificationProblemView(label=self.HIDDEN_LINKS_VIEW_LABEL, data={"point_key": point.key.value})
 
     def _email_action_of(self, db: Session, site: SiteCareSite, settings: OwnerSettings) -> NotificationEmailAction:
         """Whether the first message can leave: already sent, refused (why), or possible."""

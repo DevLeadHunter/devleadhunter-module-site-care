@@ -146,7 +146,7 @@ class SendService:
         send_at: datetime | None,
     ) -> None:
         """
-        Send the first message of a site now, or plan it for later.
+        Send the first message of a site now, or plan it for later; a planned email stays kept as it will leave.
 
         Args:
             db: Active database session.
@@ -167,13 +167,16 @@ class SendService:
             has_page_link = self.page_url(site) in body
         if send_at is None:
             await self.send_first_message(db, site, settings, with_page_link=has_page_link, message=message)
-            return
-        planned_message: OutgoingMessage | None = message or self.writer_for(site, settings).first_message(
-            with_page_link=has_page_link
-        )
-        if planned_message is None:
-            raise SiteCareError("Rien à écrire pour ce site.")
-        self.schedule_first_message(db, site, settings, planned_message, send_at)
+        else:
+            planned_message: OutgoingMessage | None = message or self.writer_for(site, settings).first_message(
+                with_page_link=has_page_link
+            )
+            if planned_message is None:
+                raise SiteCareError("Rien à écrire pour ce site.")
+            self.schedule_first_message(db, site, settings, planned_message, send_at)
+            if subject is not None and body is not None and site.email_draft is not None:
+                site.email_draft = {**site.email_draft, "subject": subject.strip(), "body": body.strip()}
+                db.commit()
 
     def schedule_first_message(
         self, db: Session, site: SiteCareSite, settings: OwnerSettings, message: OutgoingMessage, send_at: datetime
@@ -274,7 +277,7 @@ class SendService:
         message: OutgoingMessage | None = None,
     ) -> None:
         """
-        Send the first message about a site to its business.
+        Send the first message about a site to its business; the email kept for the site is then forgotten.
 
         Args:
             db: Active database session.
@@ -313,6 +316,7 @@ class SendService:
         contact_lock_service.record_contact(prospect, MODULE_KEY, now)
         site.written_at = now
         site.last_email_log_id = email_log_id
+        site.email_draft = None
         db.add(
             SiteCareSentMessage(
                 user_id=site.user_id,

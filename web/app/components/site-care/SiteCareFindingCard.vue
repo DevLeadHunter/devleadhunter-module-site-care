@@ -17,6 +17,29 @@
       </ul>
     </div>
 
+    <UiSiteScreenshots
+      v-if="props.screenshots !== null && props.screenshots.status !== 'none'"
+      :screenshots="props.screenshots"
+      :site-name="props.site.business_name"
+    />
+
+    <div
+      v-for="proof in props.site.evidence"
+      :key="proof.title"
+      class="flex flex-col gap-1.5 rounded-xl bg-[var(--app-surface-2)] px-4 py-3.5"
+    >
+      <h3 class="text-[13px] font-medium text-[var(--app-ink-soft)]">{{ proof.title }}</h3>
+      <ul class="flex flex-col gap-1">
+        <li
+          v-for="item in proof.items"
+          :key="item"
+          class="text-[15px] leading-relaxed [overflow-wrap:anywhere] text-[var(--app-ink)]"
+        >
+          {{ item }}
+        </li>
+      </ul>
+    </div>
+
     <div v-if="props.site.watches.length > 0" class="flex flex-col gap-3">
       <h3 class="text-[15px] font-semibold text-[var(--app-ink)]">À surveiller</h3>
       <ul class="divide-y divide-[var(--app-line)]">
@@ -110,6 +133,7 @@
 
 <script lang="ts" setup>
 import type { ComputedRef, EmitFn, PropType } from 'vue'
+import type { NotificationCaseScreenshots } from '~/services/notificationsService'
 import type { UseOpenExternalUrlReturn } from '~/types/Composables'
 import type { SiteCareFindingCardEmits, SiteCareFindingCardProps } from '../../types/SiteCareFindingCard'
 import type { SiteCareSiteDetail } from '../../types/SiteCareSite'
@@ -129,6 +153,10 @@ const props: SiteCareFindingCardProps = defineProps({
   isActionPending: {
     type: Boolean,
     default: false,
+  },
+  screenshots: {
+    type: Object as PropType<NotificationCaseScreenshots | null>,
+    default: null,
   },
 })
 

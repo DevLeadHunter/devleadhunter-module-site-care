@@ -26,7 +26,8 @@ from models.prospect_search import ProspectSearch
 from models.prospect_search_candidate import ProspectSearchCandidate
 from models.scheduled_email import ScheduledEmail
 from models.user import User
-from schemas.notification import DemoEventIn
+from schemas.notification import DemoEventIn, NotificationScreenshotsOut
+from services.case_screenshots_service import CaseScreenshotsService
 from services.module_assistant_engine import ModuleAssistantEngine
 from services.product_module_service import product_module_service
 from services.prospect_email_writer import (
@@ -43,7 +44,7 @@ from devleadhunter_site_care.module import SiteCareModule
 from devleadhunter_site_care.services import owner_settings_service as owner_settings_service_module
 from devleadhunter_site_care.services.assistant_service import AssistantService
 from devleadhunter_site_care.services.search_service import search_service
-from devleadhunter_site_care.services.site_reader import SiteReader, SiteReading
+from devleadhunter_site_care.services.site_reader import HiddenGamblingLink, SiteReader, SiteReading
 from devleadhunter_site_care.services.watch_service import watch_service
 from devleadhunter_site_care.services.worker import site_care_worker
 
@@ -419,6 +420,96 @@ class TestEmailsReadAgainInTheAssistant:
         assert rewritten.status_code == 200
         assert not any("Trop long" in instruction for instruction in written_briefs[0].instructions)
         assert any("Trop long" in instruction for instruction in written_briefs[1].instructions)
+
+    def test_the_email_written_is_kept_with_the_owner_s_changes_until_another_is_asked_or_it_leaves(
+        self,
+        client: TestClient,
+        auth_headers: dict[str, str],
+        site_to_write: dict[str, Any],
+        written_briefs: list[ProspectEmailBrief],
+        sender_configured: list[dict[str, Any]],
+    ) -> None:
+        site_path: str = f"{_SITES}/{site_to_write['id']}"
+
+        client.post(f"{site_path}/email-draft/stream", json={}, headers=auth_headers)
+        saved = client.put(
+            f"{site_path}/email-draft", json={"subject": "Objet retouché", "body": "Bonjour,"}, headers=auth_headers
+        )
+        reopened = client.post(f"{site_path}/email-draft/stream", json={}, headers=auth_headers)
+        rewritten = client.post(f"{site_path}/email-draft/stream", json={"rewrite": True}, headers=auth_headers)
+        client.post(f"{site_path}/send", json={"subject": "Votre site", "body": "Bonjour,"}, headers=auth_headers)
+        after_sending = client.put(
+            f"{site_path}/email-draft", json={"subject": "Objet", "body": "Bonjour,"}, headers=auth_headers
+        )
+
+        reopened_events: list[str] = [line[7:] for line in reopened.text.splitlines() if line.startswith("event: ")]
+        assert saved.status_code == 204
+        assert reopened_events == ["recipient", "draft"]
+        assert '"subject":"Objet retouché"' in reopened.text
+        assert '"subject":"Votre site"' in rewritten.text
+        assert len(written_briefs) == 2
+        assert after_sending.status_code == 409
+
+    def test_a_planned_email_stays_kept_as_it_will_leave_so_cancelling_it_loses_nothing(
+        self,
+        client: TestClient,
+        auth_headers: dict[str, str],
+        site_to_write: dict[str, Any],
+        written_briefs: list[ProspectEmailBrief],
+        sender_configured: list[dict[str, Any]],
+    ) -> None:
+        site_path: str = f"{_SITES}/{site_to_write['id']}"
+        send_at: str = (naive_utc_now() + timedelta(hours=9)).isoformat()
+
+        client.post(f"{site_path}/email-draft/stream", json={}, headers=auth_headers)
+        client.post(
+            f"{site_path}/send",
+            json={"subject": "Objet programmé", "body": "Bonjour,\n\nTexte retouché.", "send_at": send_at},
+            headers=auth_headers,
+        )
+        client.delete(f"{site_path}/scheduled-email", headers=auth_headers)
+        reopened = client.post(f"{site_path}/email-draft/stream", json={}, headers=auth_headers)
+
+        assert '"subject":"Objet programmé"' in reopened.text
+        assert len(written_briefs) == 1
+        assert sender_configured == []
+
+    def test_the_sheet_shows_the_proof_and_photographs_the_hidden_links_of_a_hacked_site(
+        self,
+        client: TestClient,
+        auth_headers: dict[str, str],
+        db: Session,
+        owner: User,
+        core_search: ProspectSearch,
+        readings: dict[str, SiteReading],
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        photographed: list[tuple[str, str]] = []
+
+        async def page_screenshots(_self: Any, _db: Session, **case: Any) -> NotificationScreenshotsOut:
+            photographed.append((case["case_key"], case["problem_view"].label if case["problem_view"] else ""))
+            return NotificationScreenshotsOut(status="pending")
+
+        monkeypatch.setattr(CaseScreenshotsService, "page_screenshots", page_screenshots)
+        _candidate(db, owner, core_search, "Bellanger Électricité", "bellanger-electricite.test")
+        readings["bellanger-electricite.test"] = reading_of(
+            "bellanger-electricite.test",
+            gambling_links=["x.com"],
+            has_hidden_gambling_link=True,
+            hidden_gambling_links=[HiddenGamblingLink(words="bahis siteleri", address="x.com/compte")],
+        )
+        _run_search(client, auth_headers, trades=[], country="FR", cities=[], count=10)
+        site_id: int = client.get(_SITES, headers=auth_headers).json()["sites"][0]["id"]
+
+        sheet: dict[str, Any] = client.get(f"{_SITES}/{site_id}", headers=auth_headers).json()
+        screenshots = client.get(f"{_SITES}/{site_id}/screenshots", headers=auth_headers)
+
+        assert sheet["evidence"][0] == {
+            "title": "Liens de jeux d’argent cachés dans sa page d’accueil",
+            "items": ["« bahis siteleri » → x.com/compte"],
+        }
+        assert screenshots.json()["status"] == "pending"
+        assert photographed == [(f"site-{site_id}", "Ce qui est caché dans la page d’accueil")]
 
     def test_an_email_read_again_leaves_as_it_was_kept(
         self,

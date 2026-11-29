@@ -19,6 +19,7 @@ from fastapi.testclient import TestClient
 from sqlalchemy.engine import Engine
 from sqlalchemy.orm import Session, sessionmaker
 
+import services.case_screenshots_service as case_screenshots_module
 from api.v1.product_module_mounting import include_product_module_routers
 from core.database import get_db
 from core.product_modules.registry import product_module_registry
@@ -32,6 +33,7 @@ from devleadhunter_site_care.catalog import BusinessFamily
 from devleadhunter_site_care.module import SiteCareModule
 from devleadhunter_site_care.services import search_service as search_service_module
 from devleadhunter_site_care.services import send_service as send_service_module
+from devleadhunter_site_care.services import site_email_drafts as site_email_drafts_module
 from devleadhunter_site_care.services import watch_service as watch_service_module
 from devleadhunter_site_care.services.open_map import (
     ListedBusiness,
@@ -125,10 +127,12 @@ def client(db: Session) -> Iterator[TestClient]:
 
 @pytest.fixture
 def background_sessions(engine: Engine, monkeypatch: pytest.MonkeyPatch) -> None:
-    """The background loop opens its own sessions: they go to the test's database."""
+    """The background loop and the email writing open their own sessions: they go to the test's database."""
     session_factory = sessionmaker(bind=engine)
     monkeypatch.setattr(search_service_module, "SessionLocal", session_factory)
     monkeypatch.setattr(watch_service_module, "SessionLocal", session_factory)
+    monkeypatch.setattr(site_email_drafts_module, "SessionLocal", session_factory)
+    monkeypatch.setattr(case_screenshots_module, "SessionLocal", session_factory)
 
 
 @pytest.fixture

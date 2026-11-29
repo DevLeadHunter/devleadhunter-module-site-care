@@ -1,7 +1,8 @@
 """
 A site's first email written by the core's writer, sent to the page as it grows, so the owner reads it being written.
 
-The brief is built before the stream starts, and the stream holds no database connection while Claude writes.
+The brief is built before the stream starts, and the stream holds no database connection while Claude writes. The
+email written is kept on its site until it leaves, so the sheet shows it again as the owner left it.
 """
 
 from __future__ import annotations
@@ -9,12 +10,16 @@ from __future__ import annotations
 import asyncio
 import logging
 from collections.abc import AsyncIterator
-from typing import ClassVar
+from typing import Any, ClassVar
 
 from pydantic import BaseModel
+from sqlalchemy.orm import Session
 
+from core.clock import naive_utc_now
+from core.database import SessionLocal
 from services.prospect_email_writer import ProspectEmailProgress, ProspectEmailWriting, prospect_email_writer
 
+from devleadhunter_site_care.models.site import SiteCareSite
 from devleadhunter_site_care.schemas.site_email import (
     SiteEmailDraft,
     SiteEmailDraftFailure,
@@ -22,6 +27,7 @@ from devleadhunter_site_care.schemas.site_email import (
     SiteEmailDraftRecipient,
 )
 from devleadhunter_site_care.services.site_email_requests import SiteEmailRequest
+from devleadhunter_site_care.services.site_service import SiteCareError
 
 logger = logging.getLogger(__name__)
 
@@ -39,13 +45,22 @@ class SiteEmailDrafts:
     }
     FAILURE: ClassVar[str] = "Le mail n’a pas pu être écrit. Réessayez dans un instant."
 
-    async def events(self, request: SiteEmailRequest, signature_name: str | None) -> AsyncIterator[SiteEmailDraftEvent]:
+    async def events(
+        self,
+        request: SiteEmailRequest,
+        signature_name: str | None,
+        *,
+        site_id: int,
+        kept_draft: dict[str, Any] | None = None,
+    ) -> AsyncIterator[SiteEmailDraftEvent]:
         """
-        The steps of the writing: who the email goes to, the email as it grows, then the email checked.
+        The steps of the writing: who the email goes to, the email as it grows, then the email checked and kept.
 
         Args:
             request: The email asked for.
             signature_name: The owner's default signature, None when he has none.
+            site_id: The site, on which the email written is kept until it leaves.
+            kept_draft: The email kept for the site, handed back at once instead of a new one; None to write one.
 
         Returns:
             The steps, the last one being the email or the failure; leaving early stops the writing.
@@ -55,16 +70,77 @@ class SiteEmailDrafts:
             recipient_name=request.recipient_name,
             signature_name=signature_name,
         )
+        if kept_draft is not None:
+            yield SiteEmailDraft(
+                subject=str(kept_draft.get("subject") or ""),
+                body=str(kept_draft.get("body") or ""),
+                is_written_by_model=kept_draft.get("is_written_by_model") is not False,
+                signature_name=signature_name,
+            )
+            return
         steps: asyncio.Queue[SiteEmailDraftEvent] = asyncio.Queue()
         writing: asyncio.Task[None] = asyncio.create_task(self._write(request, steps))
         try:
             while True:
                 step: SiteEmailDraftEvent = await steps.get()
+                if isinstance(step, SiteEmailDraft):
+                    step = step.model_copy(update={"signature_name": signature_name})
+                    await asyncio.to_thread(self._keep, site_id, step)
                 yield step
                 if isinstance(step, SiteEmailDraft | SiteEmailDraftFailure):
                     return
         finally:
             writing.cancel()
+
+    @staticmethod
+    def kept_draft_of(site: SiteCareSite) -> dict[str, Any] | None:
+        """
+        The email kept for a site.
+
+        Args:
+            site: The site.
+
+        Returns:
+            The email (subject, body, is_written_by_model), None when none is kept.
+        """
+        draft: object = site.email_draft
+        if not isinstance(draft, dict) or not draft.get("subject") or not draft.get("body"):
+            return None
+        return {str(key): value for key, value in draft.items()}  # pyright: ignore[reportUnknownVariableType, reportUnknownArgumentType]
+
+    def save_changes(self, db: Session, site: SiteCareSite, *, subject: str, body: str) -> None:
+        """
+        Keep the owner's changes to the email kept for a site, so reopening the sheet shows them.
+
+        Args:
+            db: Active database session.
+            site: The site.
+            subject: The subject as the owner left it.
+            body: The text as the owner left it.
+
+        Raises:
+            SiteCareError: No email was written for the site.
+        """
+        kept: dict[str, Any] | None = self.kept_draft_of(site)
+        if kept is None:
+            raise SiteCareError("Ce mail n’a pas encore été écrit.")
+        site.email_draft = {**kept, "subject": subject.strip(), "body": body.strip()}
+        db.commit()
+
+    @staticmethod
+    def _keep(site_id: int, draft: SiteEmailDraft) -> None:
+        """Keep the email just written on its site (own session: the stream holds no connection)."""
+        with SessionLocal() as db:
+            site: SiteCareSite | None = db.get(SiteCareSite, site_id)
+            if site is None:
+                return
+            site.email_draft = {
+                "subject": draft.subject,
+                "body": draft.body,
+                "is_written_by_model": draft.is_written_by_model,
+                "written_at": naive_utc_now().isoformat(),
+            }
+            db.commit()
 
     @classmethod
     async def _write(cls, request: SiteEmailRequest, steps: asyncio.Queue[SiteEmailDraftEvent]) -> None:
