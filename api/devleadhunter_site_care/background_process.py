@@ -8,7 +8,7 @@ database at a time, stops when its own memory grows past a ceiling so a fresh pr
 the API that started it is gone.
 
 Environment:
-    SITE_CARE_BACKGROUND_MEMORY_MB  The ceiling of the process's memory, in megabytes (default: 700).
+    SITE_CARE_BACKGROUND_MEMORY_MB  The ceiling of the process's memory, in megabytes (default: 500).
 """
 
 from __future__ import annotations
@@ -34,7 +34,7 @@ logger = logging.getLogger("devleadhunter_site_care.background_process")
 class MemoryCeiling:
     """Watches the memory the process holds, where the system tells it (Linux)."""
 
-    _DEFAULT_MEGABYTES: ClassVar[int] = 700
+    _DEFAULT_MEGABYTES: ClassVar[int] = 500
     _OWN_STATUS: ClassVar[Path] = Path("/proc/self/status")
 
     def __init__(self, megabytes: int | None = None) -> None:

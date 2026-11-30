@@ -26,6 +26,7 @@ from devleadhunter_site_care.models.site import SiteCareSite
 from devleadhunter_site_care.models.watch_event import SiteCareWatchEvent
 from devleadhunter_site_care.services.owner_settings_service import OwnerSettings
 from devleadhunter_site_care.services.site_email_finder import BusinessEmail, SiteEmailFinder
+from devleadhunter_site_care.services.site_hack_signs import HackSignReader
 from devleadhunter_site_care.services.site_points import SitePoint, SitePointReader
 from devleadhunter_site_care.services.site_reader import HomePageFacts, SiteReader, SiteReading
 from devleadhunter_site_care.services.site_summary import SiteSummarizer, SiteSummary, WritingRules
@@ -346,7 +347,7 @@ class SiteService:
         website: str = site.website
         db.commit()
         async with SiteReader() as reader:
-            reading: SiteReading = await reader.read(website)
+            reading: SiteReading = await HackSignReader.read_site(reader, website)
         db.refresh(site)
         await self.apply_reading(db, site, reading, settings)
         db.commit()

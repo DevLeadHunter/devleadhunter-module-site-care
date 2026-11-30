@@ -29,11 +29,12 @@ from devleadhunter_site_care.catalog import (
     BusinessFamily,
     IssueKind,
     KeepRule,
+    SearchOrigin,
     SearchSource,
 )
 from devleadhunter_site_care.french_departments import FrenchDepartments
 from devleadhunter_site_care.models.map_business import SiteCareMapBusiness
-from devleadhunter_site_care.models.search import SearchOrigin, SiteCareSearch
+from devleadhunter_site_care.models.search import SiteCareSearch
 from devleadhunter_site_care.models.site import SiteCareSite
 from devleadhunter_site_care.services.owner_settings_service import NightSearchSettings, owner_settings_service
 from devleadhunter_site_care.services.search_service import SearchRequest, SearchService, search_service

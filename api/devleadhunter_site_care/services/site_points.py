@@ -16,11 +16,12 @@ from devleadhunter_site_care.catalog import (
     HOSTED_BUILDERS,
     PHP_END_COMING_UP_DAYS,
     PHP_SECURITY_END,
+    HackSignKind,
     IssueKind,
     PointKey,
     PointState,
 )
-from devleadhunter_site_care.services.site_reader import SiteReading
+from devleadhunter_site_care.services.site_reader import HackSign, SiteReading
 
 _MONTHS: tuple[str, ...] = (
     "janvier",
@@ -39,8 +40,69 @@ _MONTHS: tuple[str, ...] = (
 _UNREACHABLE_FACT: str = "Le site ne répond plus : le contrôle n’a pas pu être fait."
 _UNREADABLE_FACT: str = "Le site n’a pas pu être lu automatiquement : à regarder à la main."
 _DOUBTFUL_ADDRESS_FACT: str = (
-    "L’adresse affiche des jeux d’argent sans les cacher : le site n’est peut-être plus celui de l’entreprise."
+    "L’adresse affiche autre chose que l’entreprise, sans le cacher : le site n’est peut-être plus le sien."
 )
+_VERY_LIKELY_HACKED: str = "il a très probablement été piraté."
+
+
+@dataclass(frozen=True)
+class HackSignSentences:
+    """
+    How a sign of a hack is told.
+
+    Attributes:
+        fact: The full sentence of the sheet and the message.
+        sentence: The short sentence of the list.
+    """
+
+    fact: str
+    sentence: str
+
+
+_HACK_SIGN_SENTENCES: dict[HackSignKind, HackSignSentences] = {
+    HackSignKind.OTHER_PAGE_FOR_GOOGLE: HackSignSentences(
+        f"Le site montre à Google une autre page qu’à ses visiteurs : {_VERY_LIKELY_HACKED}",
+        "Une autre page montrée à Google",
+    ),
+    HackSignKind.GHOST_PAGE_FOR_GOOGLE: HackSignSentences(
+        f"Le site sert à Google des pages qui n’existent pas pour ses visiteurs : {_VERY_LIKELY_HACKED}",
+        "Des pages cachées montrées à Google",
+    ),
+    HackSignKind.SENT_ELSEWHERE_FROM_GOOGLE: HackSignSentences(
+        "Un visiteur qui arrive de Google sur son téléphone est envoyé vers un autre site : le site a très "
+        "probablement été piraté.",
+        "Visiteurs de Google envoyés vers un autre site",
+    ),
+    HackSignKind.HIDDEN_LINKS: HackSignSentences(
+        "La page d’accueil contient des liens cachés vers des sites sans rapport avec l’entreprise : le site a "
+        "très probablement été piraté.",
+        "Liens cachés vers d’autres sites",
+    ),
+    HackSignKind.HIDDEN_TEXT: HackSignSentences(
+        "La page d’accueil contient un texte caché sans rapport avec l’entreprise : le site a très probablement "
+        "été piraté.",
+        "Texte caché dans la page d’accueil",
+    ),
+    HackSignKind.SPAM_POSTS: HackSignSentences(
+        f"Des articles sans rapport avec l’entreprise sont publiés sur le site : {_VERY_LIKELY_HACKED}",
+        "Articles publiés par quelqu’un d’autre",
+    ),
+    HackSignKind.MINING_SCRIPT: HackSignSentences(
+        "La page d’accueil charge un programme qui fait travailler l’ordinateur des visiteurs pour fabriquer de la "
+        "cryptomonnaie : le site a été piraté.",
+        "Programme caché qui fabrique de la cryptomonnaie",
+    ),
+    HackSignKind.SIGNED_BY_HACKER: HackSignSentences(
+        "La page d’accueil porte la signature d’un pirate : le site a été piraté.",
+        "Page signée par un pirate",
+    ),
+    HackSignKind.SPAM_SITEMAPS: HackSignSentences(
+        "Le fichier robots.txt du site annonce à Google des plans de site que l’entreprise n’a pas créés : la "
+        "trace d’un piratage.",
+        "Traces de piratage dans le fichier robots.txt",
+    ),
+}
+_HACK_SIGN_KINDS_IN_LEAD_ORDER: tuple[str, ...] = tuple(kind.value for kind in HackSignKind)
 
 
 class FrenchDates:
@@ -116,6 +178,33 @@ class SitePoint:
             kind=IssueKind(stored["kind"]) if stored.get("kind") else None,
             tech=stored.get("tech") or "",
             data=stored.get("data") or {},
+        )
+
+
+class StoredHackPoint:
+    """Reads the hack point a site's last check stored."""
+
+    @staticmethod
+    def sign_sentence_of(stored_points: list[dict[str, Any]] | None) -> str | None:
+        """
+        What a hacked site shows, in the few words of the list.
+
+        Args:
+            stored_points: The points of the site's last check, as stored.
+
+        Returns:
+            The sentence of the sign its hack point leads with, None when the site is not hacked or was found
+            hacked by its hidden casino links, which have their own words.
+        """
+        return next(
+            (
+                str(point.get("sentence"))
+                for point in stored_points or []
+                if point.get("key") == PointKey.HACKED.value
+                and point.get("state") == PointState.FIX.value
+                and (point.get("data") or {}).get("sign")
+            ),
+            None,
         )
 
 
@@ -289,6 +378,26 @@ class SitePointReader:
                 "Liens cachés vers des sites de casino",
                 IssueKind.HACK,
                 data={"hosts": reading.gambling_links, "search_word": reading.hidden_gambling_word},
+            )
+        told_signs: list[HackSign] = sorted(
+            (sign for sign in reading.hack_signs if sign.is_sure and sign.kind in _HACK_SIGN_KINDS_IN_LEAD_ORDER),
+            key=lambda sign: _HACK_SIGN_KINDS_IN_LEAD_ORDER.index(sign.kind),
+        )
+        if told_signs:
+            lead_sign: HackSign = told_signs[0]
+            told: HackSignSentences = _HACK_SIGN_SENTENCES[HackSignKind(lead_sign.kind)]
+            return SitePoint(
+                PointKey.HACKED,
+                PointState.FIX,
+                told.fact,
+                told.sentence,
+                IssueKind.HACK,
+                data={
+                    "sign": lead_sign.kind,
+                    "details": lead_sign.details,
+                    "search_word": lead_sign.search_word,
+                    "other_signs": [sign.kind for sign in told_signs[1:]],
+                },
             )
         return SitePoint(PointKey.HACKED, PointState.OK, "Aucun lien suspect sur la page d’accueil.")
 

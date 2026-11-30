@@ -14,9 +14,10 @@ from sqlalchemy.engine import Engine
 
 from core.database import engine as core_engine
 
+from devleadhunter_site_care.catalog import SearchOrigin
 from devleadhunter_site_care.migrations.schema_changes import SiteCareSchemaChanges
 from devleadhunter_site_care.models.owner_settings import DEFAULT_NIGHT_SEARCH_DEPARTMENT_COUNT, SiteCareOwnerSettings
-from devleadhunter_site_care.models.search import SearchOrigin, SiteCareSearch
+from devleadhunter_site_care.models.search import SiteCareSearch
 
 _SEARCH_COLUMNS: dict[str, str] = {
     "origin": f"VARCHAR(8) NOT NULL DEFAULT '{SearchOrigin.OWNER.value}'",

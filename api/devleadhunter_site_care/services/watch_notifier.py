@@ -25,7 +25,7 @@ from devleadhunter_site_care import MODULE_KEY, NOTIFICATION_TAG
 from devleadhunter_site_care.catalog import FIX_LEAD_ORDER, PointState, WatchEventKind
 from devleadhunter_site_care.models.site import SiteCareSite
 from devleadhunter_site_care.models.watch_event import SiteCareWatchEvent
-from devleadhunter_site_care.services.site_points import SitePoint
+from devleadhunter_site_care.services.site_points import SitePoint, StoredHackPoint
 
 logger = logging.getLogger(__name__)
 
@@ -186,7 +186,12 @@ class WatchNotifier:
             level="warning",
             title=site.business_name,
             body=(
-                f"{NOTIFICATION_TAG} · site piraté. Des liens cachés vers des casinos sont apparus sur sa page d’accueil."
+                f"{NOTIFICATION_TAG} · site piraté. "
+                + (
+                    f"{sign_sentence}."
+                    if (sign_sentence := StoredHackPoint.sign_sentence_of(site.points))
+                    else "Des liens cachés vers des casinos sont apparus sur sa page d’accueil."
+                )
             ),
             url=self._site_url(site),
             tag=f"site-care-watch-{site.id}",

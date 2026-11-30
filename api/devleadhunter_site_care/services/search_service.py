@@ -44,6 +44,7 @@ from devleadhunter_site_care.services.open_map import (
 from devleadhunter_site_care.services.owner_settings_service import OwnerSettings, owner_settings_service
 from devleadhunter_site_care.services.search_wording import SearchWording
 from devleadhunter_site_care.services.site_email_finder import BusinessEmail, SiteEmailFinder
+from devleadhunter_site_care.services.site_hack_signs import HackSignReader
 from devleadhunter_site_care.services.site_reader import SiteAddress, SiteReader, SiteReading
 from devleadhunter_site_care.services.site_service import SiteCareError, SiteCheck, site_service
 from devleadhunter_site_care.services.site_summary import SiteSummary
@@ -453,7 +454,7 @@ class SearchService:
     ) -> CheckedSite:
         """Read one site, check it, and look on its pages for the business's address when a kept site has none."""
         async with gate:
-            reading: SiteReading = await reader.read(site.website)
+            reading: SiteReading = await HackSignReader.read_site(reader, site.website)
         check: SiteCheck = await site_service.check_of(
             reading,
             settings,

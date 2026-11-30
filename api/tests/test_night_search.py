@@ -16,10 +16,11 @@ from sqlalchemy.orm import Session, sessionmaker
 from models.user import User
 from services.notification_service import NotificationService
 
+from devleadhunter_site_care.catalog import SearchOrigin
 from devleadhunter_site_care.french_departments import FrenchDepartments
 from devleadhunter_site_care.migrations import add_site_care_night_search, reread_site_care_unkept_map_businesses
 from devleadhunter_site_care.models.map_business import SiteCareMapBusiness
-from devleadhunter_site_care.models.search import SearchOrigin, SiteCareSearch
+from devleadhunter_site_care.models.search import SiteCareSearch
 from devleadhunter_site_care.models.site import SiteCareSite
 from devleadhunter_site_care.services import night_search_service as night_search_service_module
 from devleadhunter_site_care.services.night_search_service import NightHours, night_search_service

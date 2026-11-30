@@ -6,7 +6,7 @@ from typing import ClassVar
 
 from core.product_modules.notification_detail import NotificationEvidence, NotificationProblemView
 
-from devleadhunter_site_care.catalog import PointKey
+from devleadhunter_site_care.catalog import HackSignKind, PointKey
 from devleadhunter_site_care.models.site import SiteCareSite
 from devleadhunter_site_care.services.site_points import SitePoint
 from devleadhunter_site_care.services.site_reader import HiddenGamblingLink, SiteReading
@@ -17,6 +17,25 @@ class SiteEvidence:
     """The proof of a point and the photograph of the problem that goes with it."""
 
     HIDDEN_LINKS_VIEW_LABEL: ClassVar[str] = "Ce qui est caché dans la page d’accueil"
+    GOOGLE_VIEW_LABEL: ClassVar[str] = "Ce que le site montre à Google"
+    GOOGLE_VIEW: ClassVar[str] = "shown_to_google"
+    _SIGN_EVIDENCE_TITLES: ClassVar[dict[HackSignKind, str]] = {
+        HackSignKind.OTHER_PAGE_FOR_GOOGLE: "Ce que le site montre à Google à la place de sa page d’accueil",
+        HackSignKind.GHOST_PAGE_FOR_GOOGLE: "Une page que le site ne montre qu’à Google",
+        HackSignKind.SENT_ELSEWHERE_FROM_GOOGLE: "Où arrive un visiteur venu de Google sur son téléphone",
+        HackSignKind.HIDDEN_LINKS: "Liens cachés dans sa page d’accueil",
+        HackSignKind.HIDDEN_TEXT: "Texte caché dans sa page d’accueil",
+        HackSignKind.SPAM_POSTS: "Articles publiés sur le site",
+        HackSignKind.MINING_SCRIPT: "Programme chargé par sa page d’accueil",
+        HackSignKind.SIGNED_BY_HACKER: "Signature affichée sur sa page d’accueil",
+        HackSignKind.SPAM_SITEMAPS: "Lignes ajoutées à son fichier robots.txt",
+    }
+    _SIGNS_SHOWN_TO_GOOGLE: ClassVar[frozenset[str]] = frozenset(
+        {HackSignKind.OTHER_PAGE_FOR_GOOGLE.value, HackSignKind.GHOST_PAGE_FOR_GOOGLE.value}
+    )
+    _SIGNS_HIDDEN_IN_THE_HOME_PAGE: ClassVar[frozenset[str]] = frozenset(
+        {HackSignKind.HIDDEN_LINKS.value, HackSignKind.HIDDEN_TEXT.value}
+    )
 
     @staticmethod
     def case_key(site: SiteCareSite) -> str:
@@ -31,10 +50,10 @@ class SiteEvidence:
         """
         return f"site-{site.id}"
 
-    @staticmethod
-    def of(site: SiteCareSite, point: SitePoint | None) -> list[NotificationEvidence]:
+    @classmethod
+    def of(cls, site: SiteCareSite, point: SitePoint | None) -> list[NotificationEvidence]:
         """
-        What proves a point: the gambling links the home page hides, with their words, and how to check it oneself.
+        What proves a point: what a hacked site hides or shows to Google alone, and how to check it oneself.
 
         Args:
             site: The site.
@@ -44,7 +63,12 @@ class SiteEvidence:
             The proofs, none when the point has nothing to show.
         """
         evidence: list[NotificationEvidence] = []
-        if point is not None and point.key == PointKey.HACKED and site.reading:
+        sign: object = point.data.get("sign") if point is not None else None
+        if point is not None and point.key == PointKey.HACKED and isinstance(sign, str):
+            seen: list[str] = [str(detail) for detail in point.data.get("details") or []]
+            if seen:
+                evidence.append(NotificationEvidence(title=cls._SIGN_EVIDENCE_TITLES[HackSignKind(sign)], items=seen))
+        elif point is not None and point.key == PointKey.HACKED and site.reading:
             hidden_links: list[HiddenGamblingLink] = SiteReading.from_json(site.reading).hidden_gambling_links
             if hidden_links:
                 evidence.append(
@@ -67,7 +91,7 @@ class SiteEvidence:
     @classmethod
     def problem_view_of(cls, point: SitePoint | None) -> NotificationProblemView | None:
         """
-        What the core photographs to show a point's problem: the hidden casino links of a hacked site.
+        What the core photographs to show a point's problem: what a hacked site hides, or shows to Google alone.
 
         Args:
             point: The point, None when the site has none to show.
@@ -76,5 +100,12 @@ class SiteEvidence:
             The view to photograph, None when a plain photograph of the site shows the problem well enough.
         """
         if point is None or point.key != PointKey.HACKED:
+            return None
+        sign: object = point.data.get("sign")
+        if sign in cls._SIGNS_SHOWN_TO_GOOGLE:
+            return NotificationProblemView(
+                label=cls.GOOGLE_VIEW_LABEL, data={"point_key": point.key.value, "view": cls.GOOGLE_VIEW}
+            )
+        if sign is not None and sign not in cls._SIGNS_HIDDEN_IN_THE_HOME_PAGE:
             return None
         return NotificationProblemView(label=cls.HIDDEN_LINKS_VIEW_LABEL, data={"point_key": point.key.value})

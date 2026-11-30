@@ -74,7 +74,7 @@ La boucle du module dans l'API (`SiteCareWorker`) ne lit plus aucun site. Toutes
 recherches de la nuit, annonce celles qui sont finies et démarre le processus s'il y a du travail : une recherche à
 toute heure, les contrôles à refaire pendant la nuit seulement. Le processus hérite du dossier, de l'environnement
 et de l'interpréteur de l'API, donc de la même base. Il se met à la priorité la plus basse, un seul travaille sur
-une base à la fois (verrou de fichier), et il s'arrête de lui-même quand sa mémoire dépasse son plafond (700 Mo par
+une base à la fois (verrou de fichier), et il s'arrête de lui-même quand sa mémoire dépasse son plafond (500 Mo par
 défaut, `SITE_CARE_BACKGROUND_MEMORY_MB`, lu sous Linux) ou quand l'API qui l'a lancé a disparu. Module coupé ou API
 arrêtée : la boucle l'arrête. Après un arrêt sur erreur, la boucle attend dix minutes avant d'en relancer un.
 
@@ -89,9 +89,12 @@ comme à tout prospect (« ne plus contacter », verrou entre modules, désinscr
 
 ### Ce qui est lu sur un site
 
-Une seule lecture de la page d'accueil, et les réglages publics du nom de domaine (MX, SPF, DMARC). Rien n'est envoyé
-au site, aucun dossier caché n'est demandé, aucune connexion n'est essayée. Les requêtes ne sortent que vers
-l'internet public (`PublicOnlyAsyncTransport` du cœur). Douze points en sortent, en quatre familles : sécurité
+La page d'accueil lue comme un visiteur, et les réglages publics du nom de domaine (MX, SPF, DMARC). Un site piraté
+a l'air intact pour son propriétaire : la page d'accueil est donc relue sous deux autres identités (le robot de
+Google, puis un téléphone qui arrive de Google), une adresse qui n'existe pas est demandée comme le robot, et deux
+fichiers publics sont ouverts, `robots.txt` et, sur un site WordPress, son flux `/feed/`. Huit demandes au plus par
+site, page d'accueil comprise. Rien n'est envoyé au site, aucun dossier caché n'est demandé, aucune connexion n'est essayée. Les requêtes ne
+sortent que vers l'internet public (`PublicOnlyAsyncTransport` du cœur). Douze points en sortent, en quatre familles : sécurité
 (cadenas, moteur PHP, logiciel du site, piratage), e-mails (adresse affichée, expéditeur reconnu, protection du nom),
 coordonnées (numéro de la fiche Google, numéro cliquable, année en bas de page), visibilité (lecture sur téléphone,
 présentation dans Google). La recherche d'une adresse e-mail ouvre quelques pages publiques de plus (voir plus bas).
@@ -101,14 +104,30 @@ Un site trop lent à répondre est rangé « à revoir », jamais annoncé comme
 Le nettoyage d'un site piraté (190 € par défaut) devient « nettoyage, sécurisation et mise à jour » (390 € par
 défaut) quand son PHP ou son logiciel n'a plus de correctifs de sécurité : la mise à jour referme la porte du pirate.
 
-Un piratage n'est retenu que sur des liens **cachés au visiteur** (bloc non affiché, de taille nulle ou poussé hors
-de l'écran) vers des sites de jeux d'argent ; le mot « casino » seul ne suffit pas. Un lien se reconnaît à son texte ou à
-son adresse : des mots de jeux en ligne en plusieurs langues, ou le nom d'une marque de paris turque, car les pirates
-changent le texte de leurs liens d'un jour à l'autre. Des jeux d'argent montrés ouvertement disent autre chose :
-l'adresse renvoie vers un site de jeux sur un autre domaine, le titre de la page vend des jeux, ou un lien de casino
-est laissé visible. Le nom de domaine a alors sans doute été repris (nom expiré
-racheté, site refait par un vendeur de liens). Ces sites sont rangés « à revoir » avec ce qui a été vu, sans message :
-rien de ce qui se lit là ne peut être reproché à l'entreprise.
+Un piratage est retenu sur l'un de ces signes (`HackSignKind`, lus par `services/site_hack_signs.py`) :
+
+- des liens ou un texte **cachés au visiteur** (bloc non affiché, de taille nulle ou poussé hors de l'écran) qui vendent
+  ce que les pirates ajoutent : jeux d'argent, médicaments, contrefaçons, sites pour adultes, devoirs à acheter. Le mot
+  « casino » seul ne suffit pas ;
+- une **autre page servie au robot de Google** qu'au visiteur, ou une page servie à une adresse qui n'existe pas ;
+- un visiteur **envoyé vers un autre site** quand il arrive de Google sur son téléphone ;
+- des **articles** publiés sur le site qui vendent la même chose ;
+- un **programme de minage**, la **signature** d'un pirate, ou des **plans de site numérotés** dans `robots.txt`.
+
+Un signe est sûr quand ce qui a été ajouté ne peut pas venir de l'entreprise : des jeux d'argent, des contrefaçons ou
+une boutique écrits pour un autre pays, un autre alphabet, ou une page que le robot reçoit et que le visiteur ne peut
+pas ouvrir. Tout ce qu'une entreprise honnête pourrait avoir écrit reste un doute : une différence entre deux
+lecteurs (autre langue, page de commande, pare-feu), une phrase en français, le nom d'un médicament (une pharmacie
+écrit sur le tramadol), un lien caché vers le casino de la ville. Le modèle de langage du cœur dit alors si ce qui a
+été trouvé n'a rien à voir avec l'entreprise (`services/hack_judge.py`, 300 questions au plus par lancement du
+processus) ; sans réponse, le doute est gardé avec la lecture et n'est jamais dit au propriétaire. Chaque signe a sa preuve : la recherche « site:domaine » dans Google, Ctrl + F, l'adresse
+de l'article, le fichier `robots.txt`, et une photo de ce qui est caché ou de ce que Google reçoit.
+
+Ce qui est montré ouvertement dit autre chose : l'adresse renvoie vers un site de jeux sur un autre domaine, le titre
+de la page vend des jeux ou est écrit dans un autre alphabet, un lien de casino est laissé visible, ou la page
+d'accueil n'est plus en français et montre ce que les pirates ajoutent. Le nom de domaine a alors sans doute été
+repris (nom expiré racheté, site refait par un vendeur de liens). Ces sites sont rangés « à revoir » avec ce qui a été
+vu, sans message : rien de ce qui se lit là ne peut être reproché à l'entreprise.
 
 **Ce dépôt est public : aucun vrai site n'y est associé à ce qui a été vu chez lui.** Les tests n'utilisent que des
 noms et des domaines inventés ; aucun fichier de résultats réels n'est commité (`data/` est ignoré).

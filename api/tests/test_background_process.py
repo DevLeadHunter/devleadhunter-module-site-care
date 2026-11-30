@@ -27,7 +27,7 @@ from devleadhunter_site_care.services import background_work as background_work_
 from devleadhunter_site_care.services import night_search_service as night_search_service_module
 from devleadhunter_site_care.services import worker as worker_module
 from devleadhunter_site_care.services.background_process_keeper import BackgroundProcessKeeper
-from devleadhunter_site_care.services.background_work import WorkOutcome, background_work
+from devleadhunter_site_care.services.background_work import BackgroundWork, WorkOutcome, background_work
 from devleadhunter_site_care.services.open_map import OpenMapAnswer
 from devleadhunter_site_care.services.search_service import SearchRequest, search_service
 from devleadhunter_site_care.services.site_reader import SiteReader, SiteReading
@@ -90,6 +90,7 @@ def work_sessions(engine: Engine, monkeypatch: pytest.MonkeyPatch, background_se
     session_factory = sessionmaker(bind=engine)
     monkeypatch.setattr(background_work_module, "SessionLocal", session_factory)
     monkeypatch.setattr(night_search_service_module, "SessionLocal", session_factory)
+    monkeypatch.setattr(BackgroundWork, "_is_night_now", staticmethod(lambda: True))
 
 
 @pytest.fixture
@@ -318,6 +319,23 @@ class TestWork:
         assert [search.status for search in db.execute(select(SiteCareSearch)).scalars()] == ["completed", "completed"]
         assert watch_service.due_site_count(db) == 0
 
+    def test_by_day_the_old_checks_wait_even_for_a_process_at_work(
+        self, db: Session, owner: User, work_sessions: None, healthy_sites: Any, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        search = _search_on_the_open_map(db, owner)
+        asyncio.run(background_work.run_until_nothing_is_left(lambda: False))
+        for site in db.execute(select(SiteCareSite)).scalars():
+            site.checked_at = naive_utc_now() - timedelta(days=30)
+        db.commit()
+        due_site_count: int = watch_service.due_site_count(db)
+        monkeypatch.setattr(BackgroundWork, "_is_night_now", staticmethod(lambda: False))
+
+        outcome = asyncio.run(background_work.run_until_nothing_is_left(lambda: False))
+
+        db.refresh(search)
+        assert outcome == WorkOutcome.NOTHING_LEFT
+        assert watch_service.due_site_count(db) == due_site_count
+
     def test_the_work_stops_between_two_passes_when_asked(
         self, db: Session, owner: User, work_sessions: None, healthy_sites: Any
     ) -> None:
@@ -385,7 +403,7 @@ class TestProcess:
         monkeypatch.setenv("SITE_CARE_BACKGROUND_MEMORY_MB", "beaucoup")
         default = MemoryCeiling()
 
-        assert (asked.megabytes, default.megabytes) == (450, 700)
+        assert (asked.megabytes, default.megabytes) == (450, 500)
 
     def test_a_single_process_works_on_a_database_at_a_time(self, tmp_path: Path) -> None:
         first = SingleProcessLock(tmp_path / "background.lock")

@@ -4,7 +4,9 @@ Reads a business website the way a visitor does: one request for its home page, 
 Nothing is submitted, no hidden path is requested, no login is tried. What is read is kept as plain facts
 (:class:`SiteReading`); the twelve points they add up to are decided elsewhere
 (:mod:`devleadhunter_site_care.services.site_points`). Looking for a business's email address opens a few more
-public pages (:mod:`devleadhunter_site_care.services.site_email_finder`).
+public pages (:mod:`devleadhunter_site_care.services.site_email_finder`), and so does reading the signs of a hack,
+which also asks for the home page as other readers than a visitor
+(:mod:`devleadhunter_site_care.services.site_hack_signs`).
 """
 
 from __future__ import annotations
@@ -57,6 +59,34 @@ class GamblingLink:
 
 
 @dataclass(frozen=True)
+class OutsideLink:
+    """
+    A link of a page that leaves the site.
+
+    Attributes:
+        position: Where it starts in the page.
+        host: The host it leads to, without « www. ».
+        href: Its address as the page writes it.
+        label: The words it shows as the page writes them, empty when it shows none.
+    """
+
+    position: int
+    host: str
+    href: str
+    label: str
+
+    @property
+    def address(self) -> str:
+        """Where it leads, host and path without the scheme (« x.com/bahis-hesabi »)."""
+        return f"{self.host}{urlparse(self.href).path.rstrip('/')}"[: HomePageFacts.LINK_ADDRESS_LONGEST]
+
+    @property
+    def words(self) -> str:
+        """The words it shows, as a visitor would read them."""
+        return re.sub(r"\s+", " ", unescape(self.label)).strip()
+
+
+@dataclass(frozen=True)
 class HiddenGamblingLink:
     """
     A gambling link a page hides, as it is kept with the reading.
@@ -68,6 +98,44 @@ class HiddenGamblingLink:
 
     words: str
     address: str
+
+
+@dataclass(frozen=True)
+class HackSign:
+    """
+    A sign that someone else writes on a site, as it is kept with the reading.
+
+    Attributes:
+        kind: Which sign (a :class:`HackSignKind` value).
+        details: What was seen, in the words shown to the owner: a title, links with where they lead, addresses.
+        is_sure: False while only a difference was seen, which may have an honest reason; such a sign is kept for
+            the record and never told to the owner.
+        search_word: A word of the hidden text that the browser's page search (Ctrl + F) finds, None when there is
+            none.
+        compared_with: The business's own page, as the visitor sees it, next to which an unsure sign was seen.
+    """
+
+    kind: str
+    details: list[str] = field(default_factory=list)
+    is_sure: bool = True
+    search_word: str | None = None
+    compared_with: str | None = None
+
+
+@dataclass(frozen=True)
+class ServedPage:
+    """
+    A page as a site served it to one of its readers.
+
+    Attributes:
+        status_code: Its HTTP status.
+        url: The address it was finally served from.
+        html: Its text.
+    """
+
+    status_code: int
+    url: str
+    html: str
 
 
 @dataclass
@@ -100,6 +168,13 @@ class SiteReading:
         hidden_gambling_word: A gambling word the hidden text holds and the rest of the page does not, which the
             browser's page search (Ctrl + F) finds; None when the hidden text cannot be found that way.
         has_gambling_title: Whether the page's own title sells gambling.
+        has_title_in_another_alphabet: Whether the page's own title is written in an alphabet no French business
+            writes its name in (Chinese, Japanese, Korean, Thai, Cyrillic).
+        is_foreign_page_with_planted_content: Whether the home page is not written in French and the site
+            shows what hacks plant: the address is then someone else's site rather than a hacked one.
+        hack_signs: The signs that someone else writes on the site, other than hidden gambling links.
+        home_html: The home page's text, kept only until the signs of a hack are read.
+        home_url: The address the home page was served from, kept only until the signs of a hack are read.
         host_on_another_domain: The host the home page was finally served from, when it is on another domain.
         has_mail_server: Whether the domain receives mail (MX); None when the lookup failed.
         has_spf: Whether the domain declares its senders; None when the lookup failed.
@@ -130,6 +205,11 @@ class SiteReading:
     hidden_gambling_links: list[HiddenGamblingLink] = field(default_factory=list)
     hidden_gambling_word: str | None = None
     has_gambling_title: bool = False
+    has_title_in_another_alphabet: bool = False
+    is_foreign_page_with_planted_content: bool = False
+    hack_signs: list[HackSign] = field(default_factory=list)
+    home_html: str = ""
+    home_url: str = ""
     host_on_another_domain: str | None = None
     has_mail_server: bool | None = None
     has_spf: bool | None = None
@@ -151,10 +231,18 @@ class SiteReading:
         """Why the address may no longer be the business's own, None when nothing says so."""
         if not self.was_read:
             return None
-        if self.host_on_another_domain is not None and (self.gambling_links or self.has_gambling_title):
+        if self.host_on_another_domain is not None and (
+            self.gambling_links
+            or self.has_gambling_title
+            or HomePageFacts.is_gambling_host(self.host_on_another_domain)
+        ):
             return AddressDoubt.LEADS_TO_GAMBLING_SITE
         if self.has_gambling_title:
             return AddressDoubt.TITLE_SELLS_GAMBLING
+        if self.has_title_in_another_alphabet:
+            return AddressDoubt.TITLE_IN_ANOTHER_ALPHABET
+        if self.is_foreign_page_with_planted_content:
+            return AddressDoubt.FOREIGN_PAGE_WITH_PLANTED_CONTENT
         if self.gambling_links and not self.has_hidden_gambling_link:
             return AddressDoubt.VISIBLE_GAMBLING_LINK
         return None
@@ -164,8 +252,9 @@ class SiteReading:
         stored: dict[str, Any] = asdict(self)
         stored["read_at"] = self.read_at.strftime(_STORED_DATE_FORMAT)
         stored["certificate_end"] = self.certificate_end.strftime(_STORED_DATE_FORMAT) if self.certificate_end else None
-        # The digits only serve the comparison made right after the read.
-        stored.pop("page_digits")
+        # The digits and the home page only serve what is read right after it.
+        for unstored in ("page_digits", "home_html", "home_url"):
+            stored.pop(unstored)
         return stored
 
     @classmethod
@@ -187,6 +276,17 @@ class SiteReading:
             HiddenGamblingLink(words=str(link.get("words", "")), address=str(link.get("address", "")))
             for link in stored.get("hidden_gambling_links") or []
             if isinstance(link, dict)
+        ]
+        values["hack_signs"] = [
+            HackSign(
+                kind=str(sign.get("kind", "")),
+                details=[str(detail) for detail in sign.get("details") or []],
+                is_sure=bool(sign.get("is_sure", True)),
+                search_word=sign.get("search_word") or None,
+                compared_with=sign.get("compared_with") or None,
+            )
+            for sign in stored.get("hack_signs") or []
+            if isinstance(sign, dict)
         ]
         return cls(**values)
 
@@ -365,6 +465,8 @@ class HomePageFacts:
             r"\b(?:bets10|betcio|casibom|cratosroyalbet|dedebet|dinamobet|grandpashabet|holiganbet|imajbet|jojobet"
             r"|matadorbet|matbet|meritking|romabet|sahabet|sekabet|ultrabet)\b",
             r"\btogel\b",
+            r"\btoto\s+macau\b",
+            r"\b(?:gacor|maxwin|terpercaya)\b",
             r"\bslot\s*gacor\b",
             r"\bslot\s+online\b",
             r"\bsitus\s+(?:slot|judi|togel|toto)\b",
@@ -415,6 +517,31 @@ class HomePageFacts:
     _TAGS_WITHOUT_CONTENT: ClassVar[frozenset[str]] = frozenset(
         {"area", "base", "br", "col", "embed", "hr", "img", "input", "link", "meta", "source", "track", "wbr"}
     )
+    _GAMBLING_HOST: ClassVar[re.Pattern[str]] = re.compile(r"casino|poker|togel|bahis|slot\d|bet\d|\dbet")
+    _INDONESIAN_WORDS: ClassVar[frozenset[str]] = frozenset(
+        {
+            "resmi", "situs", "terbesar", "terbaik", "terpercaya", "paling", "bermain", "untuk", "akses", "pasti",
+            "tempat", "setiap", "kemenangan", "gampang", "menang", "daftar", "bandar", "dengan", "yang", "megah",
+            "gacor", "maxwin", "togel", "taruhan", "ramalan", "angka", "terlengkap", "tebak",
+        }
+    )  # fmt: skip
+    _SMALL_FRENCH_WORDS: ClassVar[frozenset[str]] = frozenset(
+        {
+            "le", "la", "les", "des", "et", "pour", "vous", "nous", "votre", "notre", "sur", "dans", "une", "du",
+            "est", "au", "aux", "avec", "nos", "vos", "de", "en", "un", "à", "ou", "qui", "que",
+        }
+    )  # fmt: skip
+    _SMALL_ENGLISH_WORDS: ClassVar[frozenset[str]] = frozenset(
+        {
+            "the", "and", "of", "to", "in", "for", "with", "your", "our", "is", "on", "at", "by", "this", "that",
+            "you", "we", "are", "my", "from", "it", "as", "or", "be", "about",
+        }
+    )  # fmt: skip
+    _WORDS_READ_TO_TELL_A_LANGUAGE: ClassVar[int] = 600
+    _FEWEST_WORDS_TO_TELL_A_LANGUAGE: ClassVar[int] = 60
+    _OTHER_ALPHABET: ClassVar[re.Pattern[str]] = re.compile(
+        r"[\u0400-\u04ff\u0e00-\u0e7f\u3040-\u30ff\u4e00-\u9fff\uac00-\ud7af]"
+    )
     _EMAIL_ADDRESS: ClassVar[str] = r"[A-Za-z0-9._%+\-]+@[A-Za-z0-9.\-]+\.[A-Za-z]{2,}"
     _IGNORED_EMAIL_MARKS: ClassVar[tuple[str, ...]] = ("sentry", "wixpress", "example", "domaine.", "votre-", "nom@")
     _IMAGE_SUFFIXES: ClassVar[tuple[str, ...]] = (".png", ".jpg", ".jpeg", ".webp", ".gif", ".svg")
@@ -461,7 +588,9 @@ class HomePageFacts:
         reading.has_hidden_gambling_link = cls.has_hidden_gambling_link(html, reading.host)
         reading.hidden_gambling_links = cls.hidden_gambling_links(html, reading.host)
         reading.hidden_gambling_word = cls.hidden_gambling_word(html, reading.host)
-        reading.has_gambling_title = cls.is_gambling_text(cls.title_of(html))
+        title: str = unescape(cls.title_of(html))
+        reading.has_gambling_title = cls.is_gambling_text(title) or cls.is_written_in_indonesian(title)
+        reading.has_title_in_another_alphabet = cls.is_in_another_alphabet(title or visible[:300])
         reading.host_on_another_domain = SiteAddress.host_on_another_domain(reading.host, page_url)
 
     @staticmethod
@@ -613,12 +742,7 @@ class HomePageFacts:
             for block in cls.hidden_gambling_blocks(html, host)
             if block.is_found_by_page_search
         ).lower()
-        page_without_hidden_blocks: str = html
-        for block in reversed(cls._outermost_blocks(cls._hidden_blocks(html))):
-            page_without_hidden_blocks = (
-                page_without_hidden_blocks[: block.start] + page_without_hidden_blocks[block.content_end :]
-            )
-        shown_text: str = cls.visible_text(page_without_hidden_blocks).lower()
+        shown_text: str = cls.shown_text(html).lower()
         return next(
             (word for word in cls.SEARCHABLE_GAMBLING_WORDS if word in searchable_text and word not in shown_text),
             None,
@@ -637,6 +761,96 @@ class HomePageFacts:
         """
         return any(pattern.search(text.replace("-", " ")) for pattern in cls.GAMBLING_PATTERNS)
 
+    @classmethod
+    def is_gambling_host(cls, host: str) -> bool:
+        """
+        Whether a host names gambling.
+
+        Args:
+            host: A site's host.
+
+        Returns:
+            True for « slot7-casino-fr.example » and the like.
+        """
+        return cls._GAMBLING_HOST.search(host) is not None
+
+    @classmethod
+    def is_written_in_indonesian(cls, title: str) -> bool:
+        """
+        Whether a title is written in Indonesian, the language of the gambling sites that take over lost domains.
+
+        Args:
+            title: A page's title.
+
+        Returns:
+            True when it holds at least two words only Indonesian uses.
+        """
+        return len(cls._INDONESIAN_WORDS.intersection(re.findall(r"[a-z]+", title.lower()))) >= 2
+
+    @classmethod
+    def holds_french_small_words(cls, text: str) -> bool:
+        """
+        Whether a short text is a French sentence rather than a list of names.
+
+        Args:
+            text: A title, the words of a link.
+
+        Returns:
+            True when it holds at least two of the small words of French (« le », « de », « pour »…).
+        """
+        words: list[str] = re.findall(r"[^\W\d_]+", text.lower())
+        return sum(1 for word in words if word in cls._SMALL_FRENCH_WORDS) >= 2
+
+    @classmethod
+    def is_written_for_another_country(cls, text: str) -> bool:
+        """
+        Whether the words of a page are written for readers of another country.
+
+        Args:
+            text: The words a page shows.
+
+        Returns:
+            True for a page in English, in Indonesian or in another alphabet. False as soon as the page writes
+            some French (a French page often carries an English cookie notice, a menu lists names more than it
+            writes sentences), and for a page too short to tell.
+        """
+        if cls.share_in_another_alphabet(text) >= 0.3:
+            return True
+        words: list[str] = re.findall(r"[^\W\d_]+", text.lower())[: cls._WORDS_READ_TO_TELL_A_LANGUAGE]
+        if len(words) < cls._FEWEST_WORDS_TO_TELL_A_LANGUAGE:
+            return False
+        if sum(1 for word in words if word in cls._SMALL_FRENCH_WORDS) * 40 >= len(words):
+            return False
+        is_english: bool = sum(1 for word in words if word in cls._SMALL_ENGLISH_WORDS) * 8 >= len(words)
+        return is_english or len(cls._INDONESIAN_WORDS.intersection(words)) >= 5
+
+    @classmethod
+    def is_in_another_alphabet(cls, text: str) -> bool:
+        """
+        Whether a text is mostly written in an alphabet no French business writes in.
+
+        Args:
+            text: A title, or the words of a page.
+
+        Returns:
+            True when at least half of its letters are Chinese, Japanese, Korean, Thai or Cyrillic.
+        """
+        return cls.share_in_another_alphabet(text) >= 0.5
+
+    @classmethod
+    def share_in_another_alphabet(cls, text: str) -> float:
+        """
+        How much of a text is written in an alphabet no French business writes in.
+
+        Args:
+            text: A title, or the words of a page.
+
+        Returns:
+            The share of its letters, from 0 to 1.
+        """
+        letter_count: int = sum(1 for character in text if character.isalpha())
+        return len(cls._OTHER_ALPHABET.findall(text)) / letter_count if letter_count else 0.0
+
     @staticmethod
     def title_of(html: str) -> str:
         """
@@ -652,26 +866,66 @@ class HomePageFacts:
         return re.sub(r"\s+", " ", title.group(1)).strip() if title else ""
 
     @classmethod
-    def _outside_gambling_links(cls, html: str, host: str) -> list[GamblingLink]:
-        """Each link to the outside whose address or words sell gambling, in the page's order."""
+    def outside_links(cls, html: str, host: str) -> list[OutsideLink]:
+        """
+        The links of a page that leave the site.
+
+        Args:
+            html: The page's HTML.
+            host: The site's own host, whose links never count.
+
+        Returns:
+            Each link to another domain, in the page's order.
+        """
         own_domain: str = SiteAddress.mail_domain_of(host)
-        links: list[GamblingLink] = []
+        links: list[OutsideLink] = []
         for link in cls._OUTSIDE_LINK.finditer(html):
             href: str = link.group("href")
             linked_host: str = SiteAddress.bare_host(SiteAddress.host_of(href))
             if not linked_host or linked_host == own_domain or linked_host.endswith(f".{own_domain}"):
                 continue
-            if cls.is_gambling_text(f"{href} {link.group('label')}"):
-                address: str = f"{linked_host}{urlparse(href).path.rstrip('/')}"
-                links.append(
-                    GamblingLink(
-                        position=link.start(),
-                        host=linked_host,
-                        address=address[: cls.LINK_ADDRESS_LONGEST],
-                        words=re.sub(r"\s+", " ", unescape(link.group("label"))).strip(),
-                    )
-                )
+            links.append(OutsideLink(position=link.start(), host=linked_host, href=href, label=link.group("label")))
         return links
+
+    @classmethod
+    def hidden_blocks(cls, html: str) -> list[HiddenBlock]:
+        """
+        The blocks of a page that their own style hides from the visitor.
+
+        Args:
+            html: The page's HTML.
+
+        Returns:
+            The outermost such blocks, in the page's order.
+        """
+        return cls._outermost_blocks(cls._hidden_blocks(html))
+
+    @classmethod
+    def shown_text(cls, html: str) -> str:
+        """
+        The text a visitor reads on a page, without what its hidden blocks hold.
+
+        Args:
+            html: The page's HTML.
+
+        Returns:
+            The text, without scripts, styles, tags and hidden blocks.
+        """
+        page_without_hidden_blocks: str = html
+        for block in reversed(cls.hidden_blocks(html)):
+            page_without_hidden_blocks = (
+                page_without_hidden_blocks[: block.start] + page_without_hidden_blocks[block.content_end :]
+            )
+        return cls.visible_text(page_without_hidden_blocks)
+
+    @classmethod
+    def _outside_gambling_links(cls, html: str, host: str) -> list[GamblingLink]:
+        """Each link to the outside whose address or words sell gambling, in the page's order."""
+        return [
+            GamblingLink(position=link.position, host=link.host, address=link.address, words=link.words)
+            for link in cls.outside_links(html, host)
+            if cls.is_gambling_text(f"{link.href} {link.label}")
+        ]
 
     @classmethod
     def _hidden_blocks(cls, html: str) -> list[HiddenBlock]:
@@ -680,7 +934,8 @@ class HomePageFacts:
         for opening in cls._STYLED_TAG.finditer(html):
             tag: str = opening.group("tag").lower()
             style: str = opening.group("style")
-            if tag in cls._TAGS_WITHOUT_CONTENT or not cls._HIDING_STYLE.search(style):
+            closes_itself: bool = opening.group(0).rstrip().endswith("/>")
+            if tag in cls._TAGS_WITHOUT_CONTENT or closes_itself or not cls._HIDING_STYLE.search(style):
                 continue
             blocks.append(
                 HiddenBlock(
@@ -840,6 +1095,32 @@ class SiteReader:
         is_web_page: bool = response.is_success and "html" in response.headers.get("content-type", "text/html")
         return html if is_web_page else None
 
+    async def read_page_as(self, url: str, identity_headers: dict[str, str]) -> ServedPage | None:
+        """
+        One public page of a site, as it serves it to another reader than a visitor on a computer.
+
+        Args:
+            url: The page's address.
+            identity_headers: The headers that reader sends in place of the visitor's (its browser, where it
+                comes from).
+
+        Returns:
+            The page whatever its status, None when the site does not answer.
+        """
+        for should_verify in (True, False):
+            try:
+                response, html, _ = await self._fetch(
+                    self._client_or_raise(verify=should_verify), url, identity_headers
+                )
+            except httpx.ConnectError as error:
+                if should_verify and self._is_certificate_error(error):
+                    continue
+                return None
+            except httpx.HTTPError:
+                return None
+            return ServedPage(status_code=response.status_code, url=str(response.url), html=html)
+        return None
+
     async def _read_home_page(self, reading: SiteReading) -> None:
         """Fetch the home page in https, falling back to what a browser would still show, and read its facts."""
         host: str = reading.host
@@ -874,15 +1155,23 @@ class SiteReader:
         reading.powered_by = response.headers.get("x-powered-by")
         if reading.was_read:
             HomePageFacts.read_into(reading, html, str(response.url))
+            reading.home_html, reading.home_url = html, str(response.url)
 
-    async def _fetch(self, client: httpx.AsyncClient, url: str) -> tuple[httpx.Response, str, datetime | None]:
+    async def _fetch(
+        self, client: httpx.AsyncClient, url: str, identity_headers: dict[str, str] | None = None
+    ) -> tuple[httpx.Response, str, datetime | None]:
         """
         Read one page, stopping once it is larger than any home page.
+
+        Args:
+            client: The connection to read it over.
+            url: The page's address.
+            identity_headers: The headers of another reader than the visitor on a computer, None for the visitor.
 
         Returns:
             The response, the page's text and the end date of the certificate it was served with.
         """
-        async with client.stream("GET", url) as response:
+        async with client.stream("GET", url, headers=identity_headers) as response:
             certificate_end: datetime | None = self._certificate_end_of(response)
             body: bytes = b""
             async for chunk in response.aiter_bytes():

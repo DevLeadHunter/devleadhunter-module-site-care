@@ -82,11 +82,27 @@ class SiteStatus(StrEnum):
 
 
 class AddressDoubt(StrEnum):
-    """Why a site's address may no longer be the business's own: gambling shown openly, where a hack hides it."""
+    """Why a site's address may no longer be the business's own: what a hack hides is shown there openly."""
 
     LEADS_TO_GAMBLING_SITE = "leads_to_gambling_site"
     TITLE_SELLS_GAMBLING = "title_sells_gambling"
+    TITLE_IN_ANOTHER_ALPHABET = "title_in_another_alphabet"
+    FOREIGN_PAGE_WITH_PLANTED_CONTENT = "foreign_page_with_planted_content"
     VISIBLE_GAMBLING_LINK = "visible_gambling_link"
+
+
+class HackSignKind(StrEnum):
+    """A sign that someone else writes on a site, in the order a sheet leads with them."""
+
+    OTHER_PAGE_FOR_GOOGLE = "other_page_for_google"
+    GHOST_PAGE_FOR_GOOGLE = "ghost_page_for_google"
+    SENT_ELSEWHERE_FROM_GOOGLE = "sent_elsewhere_from_google"
+    HIDDEN_LINKS = "hidden_links"
+    HIDDEN_TEXT = "hidden_text"
+    SPAM_POSTS = "spam_posts"
+    MINING_SCRIPT = "mining_script"
+    SIGNED_BY_HACKER = "signed_by_hacker"
+    SPAM_SITEMAPS = "spam_sitemaps"
 
 
 class SiteTab(StrEnum):
@@ -112,6 +128,13 @@ class SearchSource(StrEnum):
 
     OWN_BASE = "base"
     OPEN_MAP = "open_map"
+
+
+class SearchOrigin(StrEnum):
+    """Who launched a search: its owner by hand, or the module by itself during the night."""
+
+    OWNER = "owner"
+    NIGHT = "night"
 
 
 class BusinessFamily(StrEnum):

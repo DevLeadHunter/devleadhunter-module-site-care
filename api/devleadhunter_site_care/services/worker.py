@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+from collections.abc import Awaitable
 from typing import ClassVar
 
 from devleadhunter_site_care.services.background_process_keeper import BackgroundProcessKeeper
@@ -52,16 +53,24 @@ class SiteCareWorker:
         Returns:
             True when a background process is at work once the check is done.
         """
+        await self._without_stopping_the_loop(asyncio.to_thread(night_search_service.launch_due_searches))
+        await self._without_stopping_the_loop(asyncio.to_thread(night_search_service.stop_searches_at_dawn))
+        await self._without_stopping_the_loop(night_search_service.announce_finished_searches())
         try:
-            await asyncio.to_thread(night_search_service.launch_due_searches)
-            await asyncio.to_thread(night_search_service.stop_searches_at_dawn)
-            await night_search_service.announce_finished_searches()
             if await asyncio.to_thread(background_work.is_waiting):
                 return self._process_keeper.keep_running()
             return self._process_keeper.is_running()
         except Exception:
             logger.exception("[SiteCare] background check failed")
             return False
+
+    @staticmethod
+    async def _without_stopping_the_loop(step: Awaitable[object]) -> None:
+        """Run one step of a check; its failure is logged and leaves the next steps their turn."""
+        try:
+            await step
+        except Exception:
+            logger.exception("[SiteCare] a step of the background check failed")
 
 
 site_care_worker = SiteCareWorker()

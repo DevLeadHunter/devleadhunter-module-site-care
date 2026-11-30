@@ -23,7 +23,8 @@ from devleadhunter_site_care.catalog import KIND_LABELS, IssueKind, PointKey, Po
 from devleadhunter_site_care.models.site import SiteCareSite
 from devleadhunter_site_care.models.watch_event import SiteCareWatchEvent
 from devleadhunter_site_care.services.owner_settings_service import owner_settings_service
-from devleadhunter_site_care.services.site_points import FrenchDates, SitePoint
+from devleadhunter_site_care.services.site_hack_signs import HackSignReader
+from devleadhunter_site_care.services.site_points import FrenchDates, SitePoint, StoredHackPoint
 from devleadhunter_site_care.services.site_reader import SiteReader, SiteReading
 from devleadhunter_site_care.services.site_service import site_service
 from devleadhunter_site_care.services.watch_notifier import WatchNotification, watch_notifier
@@ -170,7 +171,7 @@ class WatchService:
                         site=site,
                         kind=IssueKind.HACK,
                         kind_label=KIND_LABELS[IssueKind.HACK],
-                        sentence=self._HACKED_SENTENCE,
+                        sentence=self.hack_sentence_of(site),
                         tech="",
                         seen_at=event.created_at,
                     )
@@ -325,7 +326,7 @@ class WatchService:
         if not due:
             return
         async with SiteReader() as reader:
-            readings: list[SiteReading] = [await reader.read(website) for _, website in due]
+            readings: list[SiteReading] = [await HackSignReader.read_site(reader, website) for _, website in due]
         with SessionLocal() as db:
             event_id_before_pass: int = watch_notifier.latest_event_id(db)
             for (site_id, _), reading in zip(due, readings, strict=True):
@@ -399,6 +400,25 @@ class WatchService:
         """A business with its city: « Bellanger Électricité, à Mulhouse »."""
         return f"{site.business_name}, à {site.city}" if site.city else site.business_name
 
+    @classmethod
+    def hack_sentence_of(cls, site: SiteCareSite) -> str:
+        """
+        What a hacked site shows, in a few words.
+
+        Args:
+            site: The site, with the points of its last check.
+
+        Returns:
+            The sentence of the sign its hack point leads with; the hidden casino links' for a site checked before
+            the other signs were read.
+        """
+        return StoredHackPoint.sign_sentence_of(site.points) or cls._HACKED_SENTENCE
+
+    @staticmethod
+    def _uncapitalized(sentence: str) -> str:
+        """A sentence that follows a colon."""
+        return sentence[:1].lower() + sentence[1:]
+
     @staticmethod
     def _is_still_hacked(site: SiteCareSite) -> bool:
         """Whether the site's last check still finds hidden gambling links (a later check may have ruled it out)."""
@@ -413,7 +433,7 @@ class WatchService:
             kind=IssueKind.HACK,
             tone="red",
             title="Un site piraté",
-            detail=f"{self._place(site)} : des liens cachés vers des casinos sur la page d’accueil.",
+            detail=f"{self._place(site)} : {self._uncapitalized(self.hack_sentence_of(site))}.",
             when_label=self.seen_label(event.created_at, now),
             site_count=1,
             action_label="Voir ce prospect",

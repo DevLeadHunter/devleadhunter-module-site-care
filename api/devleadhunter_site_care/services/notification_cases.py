@@ -30,6 +30,7 @@ from core.product_modules.notification_detail import (
 
 from devleadhunter_site_care.catalog import KIND_LABELS, KIND_TONES, IssueKind, PointKey
 from devleadhunter_site_care.models.site import SiteCareSite
+from devleadhunter_site_care.services.google_view_page import google_view_page
 from devleadhunter_site_care.services.hidden_links_page import hidden_links_page
 from devleadhunter_site_care.services.owner_settings_service import OwnerSettings, owner_settings_service
 from devleadhunter_site_care.services.send_service import send_service
@@ -185,7 +186,7 @@ class SiteNotificationCases:
 
     async def problem_page(self, website_url: str, problem_view: NotificationProblemView) -> str | None:
         """
-        The page the core photographs to show a case's problem: the hidden casino links of the home page, framed.
+        The page the core photographs to show a case's problem: what the home page hides, or what Google is shown.
 
         Args:
             website_url: The site of the case.
@@ -196,6 +197,8 @@ class SiteNotificationCases:
         """
         if problem_view.data.get("point_key") != PointKey.HACKED.value:
             return None
+        if problem_view.data.get("view") == SiteEvidence.GOOGLE_VIEW:
+            return await google_view_page.build(website_url)
         return await hidden_links_page.build(website_url)
 
     def _notified_site(self, db: Session, notification: StoredNotification) -> _NotifiedSite | None:

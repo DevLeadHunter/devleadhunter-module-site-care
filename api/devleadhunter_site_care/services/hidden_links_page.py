@@ -1,6 +1,6 @@
 """
 The page the core photographs to show a hacked site's problem: what its home page hides from the visitor, framed in
-red, its casino links highlighted.
+red, its links highlighted.
 
 The page holds only the hidden blocks, as the site serves them. Nothing in it runs (their scripts are removed and a
 security policy blocks any left), their addresses resolve against the site, and search engines never index it.
@@ -12,16 +12,17 @@ import html
 import re
 from typing import ClassVar
 
+from devleadhunter_site_care.services.site_hack_signs import HackSignFacts
 from devleadhunter_site_care.services.site_reader import HiddenBlock, HomePageFacts, SiteAddress, SiteReader
 
 
 class HiddenLinksPage:
-    """Builds the page that shows the hidden casino links of a home page."""
+    """Builds the page that shows what a home page hides: casino links, or the other things a hack plants."""
 
     FRAME_TITLE: ClassVar[str] = "Caché dans la page d’accueil de {host}"
     FRAME_LEAD: ClassVar[str] = (
-        "Ce bloc est dans le code de la page, mais son style le cache. Les liens vers des sites de jeux d’argent "
-        "sont surlignés en rouge."
+        "Ce bloc est dans le code de la page, mais son style le cache. Les liens qu’il contient sont surlignés "
+        "en rouge."
     )
     _SCRIPT_TAG: ClassVar[re.Pattern[str]] = re.compile(r"<script\b.*?</script\s*>", re.IGNORECASE | re.DOTALL)
     _FRAME_STYLE: ClassVar[str] = (
@@ -45,15 +46,45 @@ class HiddenLinksPage:
         "text-decoration:underline!important;padding:0 2px!important}"
     )
 
+    @classmethod
+    def without_scripts(cls, page_html: str) -> str:
+        """
+        A page's HTML with every script taken out.
+
+        Args:
+            page_html: HTML as a site serves it.
+
+        Returns:
+            The same HTML, in which nothing runs.
+        """
+        return cls._SCRIPT_TAG.sub("", page_html)
+
+    @staticmethod
+    def harmless_head_tags(page_url: str) -> str:
+        """
+        The head tags of a page made to be photographed: nothing runs, nothing is indexed, addresses still resolve.
+
+        Args:
+            page_url: The address the content was served from.
+
+        Returns:
+            The security policy, the robots tag and the base address, as HTML.
+        """
+        return (
+            '<meta http-equiv="Content-Security-Policy" content="script-src \'none\'">'
+            '<meta name="robots" content="noindex, nofollow">'
+            f'<base href="{html.escape(page_url, quote=True)}">'
+        )
+
     async def build(self, website_url: str) -> str | None:
         """
-        The page of a site's hidden casino links, read from its home page now.
+        The page of what a site's home page hides, read from it now.
 
         Args:
             website_url: The site.
 
         Returns:
-            The page's HTML, None when the site does not answer or no longer hides such a link.
+            The page's HTML, None when the site does not answer or no longer hides anything planted.
         """
         async with SiteReader() as reader:
             home_page: tuple[str, str] | None = await reader.read_home_page_html(website_url)
@@ -61,7 +92,10 @@ class HiddenLinksPage:
             return None
         page_html, page_url = home_page
         host: str = SiteAddress.host_of(website_url)
-        blocks: list[HiddenBlock] = HomePageFacts.hidden_gambling_blocks(page_html, host)
+        blocks: list[HiddenBlock] = (
+            HomePageFacts.hidden_gambling_blocks(page_html, host)
+            or HackSignFacts.hidden_content(page_html, host).blocks
+        )
         if not blocks:
             return None
         hidden_contents: list[str] = [page_html[block.content_start : block.content_end] for block in blocks]
@@ -79,12 +113,10 @@ class HiddenLinksPage:
         Returns:
             The page's HTML, without scripts.
         """
-        contents_html: str = "".join(self._SCRIPT_TAG.sub("", content) for content in hidden_contents)
+        contents_html: str = "".join(self.without_scripts(content) for content in hidden_contents)
         return (
             '<!doctype html><html lang="fr"><head><meta charset="utf-8">'
-            '<meta http-equiv="Content-Security-Policy" content="script-src \'none\'">'
-            '<meta name="robots" content="noindex, nofollow">'
-            f'<base href="{html.escape(page_url, quote=True)}">'
+            f"{self.harmless_head_tags(page_url)}"
             f"<style>{self._FRAME_STYLE}</style></head><body>"
             '<section id="dlh-revealed">'
             f'<p class="dlh-revealed__title">{html.escape(self.FRAME_TITLE.format(host=host))}</p>'

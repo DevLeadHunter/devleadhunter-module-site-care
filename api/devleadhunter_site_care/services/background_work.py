@@ -62,7 +62,7 @@ class BackgroundWork:
 
     async def run_until_nothing_is_left(self, must_stop_early: Callable[[], bool]) -> WorkOutcome:
         """
-        Work until no search is active and no check is old.
+        Work until no search is active and, during the night, no check is old.
 
         Args:
             must_stop_early: Asked between two passes; True ends the run there, the rest waiting for a next one.
@@ -74,7 +74,7 @@ class BackgroundWork:
         while not must_stop_early():
             if await search_service.run_next_batch():
                 continue
-            if self._due_site_count() > 0:
+            if self._is_night_now() and self._due_site_count() > 0:
                 pass_started_at: datetime = naive_utc_now().replace(microsecond=0)
                 await watch_service.recheck_due_sites_at_once()
                 if self._checked_site_count_since(pass_started_at) == 0:
@@ -87,6 +87,11 @@ class BackgroundWork:
                 continue
             return WorkOutcome.NOTHING_LEFT
         return WorkOutcome.STOPPED_EARLY
+
+    @staticmethod
+    def _is_night_now() -> bool:
+        """Whether the old checks may be made now: by day they wait, even for a process a search started."""
+        return NightHours.is_night(naive_utc_now())
 
     @staticmethod
     def _has_active_search(db: Session) -> bool:

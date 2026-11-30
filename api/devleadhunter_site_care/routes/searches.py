@@ -17,10 +17,11 @@ from devleadhunter_site_care.catalog import (
     SEARCH_SOURCE_HINTS,
     SEARCH_SOURCE_LABELS,
     KeepRule,
+    SearchOrigin,
     SearchSource,
 )
 from devleadhunter_site_care.french_departments import FrenchDepartments
-from devleadhunter_site_care.models.search import SearchOrigin, SiteCareSearch
+from devleadhunter_site_care.models.search import SiteCareSearch
 from devleadhunter_site_care.schemas.search import (
     CountryOption,
     LabelledChoice,

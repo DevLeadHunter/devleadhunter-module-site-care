@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 from datetime import datetime
-from enum import StrEnum
 
 from sqlalchemy import JSON, Integer, String
 from sqlalchemy.orm import Mapped, mapped_column
@@ -11,14 +10,7 @@ from sqlalchemy.orm import Mapped, mapped_column
 from core.clock import naive_utc_now
 from core.database import UTF8MB4_TABLE_OPTIONS, Base
 
-from devleadhunter_site_care.catalog import KeepRule, SearchSource
-
-
-class SearchOrigin(StrEnum):
-    """Who launched a search: its owner by hand, or the module by itself during the night."""
-
-    OWNER = "owner"
-    NIGHT = "night"
+from devleadhunter_site_care.catalog import KeepRule, SearchOrigin, SearchSource
 
 
 class SiteCareSearch(Base):
