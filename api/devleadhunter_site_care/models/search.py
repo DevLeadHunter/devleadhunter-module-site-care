@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from datetime import datetime
+from enum import StrEnum
 
 from sqlalchemy import JSON, Integer, String
 from sqlalchemy.orm import Mapped, mapped_column
@@ -11,6 +12,13 @@ from core.clock import naive_utc_now
 from core.database import UTF8MB4_TABLE_OPTIONS, Base
 
 from devleadhunter_site_care.catalog import KeepRule, SearchSource
+
+
+class SearchOrigin(StrEnum):
+    """Who launched a search: its owner by hand, or the module by itself during the night."""
+
+    OWNER = "owner"
+    NIGHT = "night"
 
 
 class SiteCareSearch(Base):
@@ -36,6 +44,8 @@ class SiteCareSearch(Base):
         imported_count: How many sites entered the module so far.
         last_candidate_id: The last core candidate looked at, where the next batch starts.
         note: What the owner should know once it ended (the source ran short, the search failed or was stopped).
+        origin: Who launched it (:class:`SearchOrigin`).
+        announced_at: When the owner was told how a search of the night ended, None while he was not.
     """
 
     __tablename__ = "site_care_searches"
@@ -62,5 +72,9 @@ class SiteCareSearch(Base):
     imported_count: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
     last_candidate_id: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
     note: Mapped[str | None] = mapped_column(String(400), nullable=True)
+    origin: Mapped[str] = mapped_column(
+        String(8), nullable=False, default=SearchOrigin.OWNER.value, server_default=SearchOrigin.OWNER.value
+    )
+    announced_at: Mapped[datetime | None] = mapped_column(nullable=True)
     created_at: Mapped[datetime] = mapped_column(default=naive_utc_now, nullable=False)
     completed_at: Mapped[datetime | None] = mapped_column(nullable=True)

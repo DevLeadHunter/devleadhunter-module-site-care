@@ -274,7 +274,7 @@ const searchProgressLabel: ComputedRef<string | null> = computed((): string | nu
   if (search === null || !isSearchRunning.value) {
     return null
   }
-  return `Recherche en cours · ${search.zone_label} · ${search.progress_label}`
+  return `${search.origin_label ?? 'Recherche'} en cours · ${search.zone_label} · ${search.progress_label}`
 })
 
 const lastSearchNote: ComputedRef<string | null> = computed((): string | null => {

@@ -20,7 +20,7 @@ from devleadhunter_site_care.catalog import (
     SearchSource,
 )
 from devleadhunter_site_care.french_departments import FrenchDepartments
-from devleadhunter_site_care.models.search import SiteCareSearch
+from devleadhunter_site_care.models.search import SearchOrigin, SiteCareSearch
 from devleadhunter_site_care.schemas.search import (
     CountryOption,
     LabelledChoice,
@@ -88,6 +88,7 @@ def _search_view(search: SiteCareSearch) -> SearchView:
         trades_label=SearchWording.targets_of(search),
         zone_label=SearchWording.zone_of(search),
         note=search.note,
+        origin_label=SearchWording.NIGHT_SEARCH_LABEL if search.origin == SearchOrigin.NIGHT.value else None,
         created_at=search.created_at,
         completed_at=search.completed_at,
     )

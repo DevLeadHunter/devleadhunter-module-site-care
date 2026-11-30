@@ -400,6 +400,7 @@ type Search = {
   trades_label: string // les métiers de la base, ou les familles d'OpenStreetMap
   zone_label: string
   note: string | null // pourquoi la recherche a ramené moins de sites, a été arrêtée ou a échoué
+  origin_label: string | null // « Recherche de la nuit » quand le module l'a lancée seul, null pour une recherche à la main
   created_at: string
   completed_at: string | null
 }
@@ -428,7 +429,7 @@ type Search = {
 { "id": 4, "status": "running", "status_label": "En cours", "source": "open_map", "source_label": "OpenStreetMap",
   "keep_rule_label": "Les sites qui ont un souci de sécurité", "requested_count": 300, "checked_count": 1240, "imported_count": 86,
   "progress_label": "1240 sites lus, 86 gardés sur 300 demandés", "trades_label": "Toutes les entreprises",
-  "zone_label": "Ille-et-Vilaine (35), Côtes-d’Armor (22)", "note": null, "created_at": "2026-11-11T16:00:00", "completed_at": null }
+  "zone_label": "Ille-et-Vilaine (35), Côtes-d’Armor (22)", "note": null, "origin_label": null, "created_at": "2026-11-11T16:00:00", "completed_at": null }
 ```
 
 ### Veille
@@ -584,12 +585,24 @@ type Settings = {
     photo_url: string // lu dans le profil (photo de profil, adresse publique)
   }
   sender_email: string | null // en lecture seule, null quand l'envoi n'est pas configuré
+  night_search: {
+    is_enabled: boolean // une recherche part chaque nuit ; vrai par défaut
+    departments_per_night: number // de 1 à 8, 4 par défaut
+    label: string // en lecture seule, comme les quatre champs suivants
+    hint: string
+    departments_label: string
+    department_count_choices: number[]
+    next_zone_label: string // « Prochaine nuit : Sarthe (72), Orne (61). »
+  }
 }
 ```
 
 Le nom, le site et la photo viennent du profil, commun à tous les modules : un `PUT` les ignore et n'enregistre que
 `role` et `tagline`. Un site ou une photo saisis dans le module avant la version 1.2 servent encore tant que le profil
 n'en a pas.
+
+De `night_search`, un `PUT` n'enregistre que `is_enabled` et `departments_per_night` (422 hors de 1 à 8). Un `PUT`
+sans `night_search` (une application d'avant la recherche de nuit) garde ce qui est enregistré.
 
 ```json
 {
@@ -601,7 +614,8 @@ n'en a pas.
   "trigger": "fix",
   "points": [ { "key": "https", "family_label": "Sécurité", "label": "Cadenas de sécurité (https)", "is_enabled": true } ],
   "presenter": { "name": "Camille Morel", "role": "développeur web à Rennes", "tagline": "Je travaille seul, à distance, pour des entreprises comme la vôtre.", "site_url": "https://camille-morel.example", "photo_url": "" },
-  "sender_email": "camille@mail.example.com"
+  "sender_email": "camille@mail.example.com",
+  "night_search": { "is_enabled": true, "departments_per_night": 4, "label": "Chercher de nouveaux sites chaque nuit", "hint": "À partir de 23 h 30, le module parcourt les départements suivants, du plus proche de Rennes au plus lointain, et garde les sites qui ont un souci de sécurité. Vous êtes prévenu de ce que la nuit a apporté.", "departments_label": "Départements par nuit", "department_count_choices": [1, 2, 3, 4, 5, 6, 7, 8], "next_zone_label": "Prochaine nuit : Sarthe (72), Orne (61), Calvados (14), Vendée (85)." }
 }
 ```
 

@@ -19,10 +19,10 @@ vend deux choses : une correction à prix fixe et un suivi mensuel.
 | Mes prospects (`/dashboard/site-care`) | La seule liste du module, en cartes, rangée en cinq onglets : À écrire, Écrits, Sans email, Rien à signaler, À revoir. Chaque carte dit le type de souci (Site piraté, Sécurité, Version à risque, Mise à jour en retard, E-mails…), la technologie (« PHP 7.4 »), le fait en une phrase et le prix à proposer. « Traiter les N sites » ouvre le premier site à écrire, puis mène de l'un au suivant. |
 | Un site (`/dashboard/site-care/sites/<id>`) | En deux étapes, comme la page d'une notification. D'abord ce qu'on a vu sur son site : les photos (pour un site piraté, ce que sa page d'accueil cache, puis l'ordinateur et le téléphone), les liens cachés avec leur texte et la vérification Ctrl + F. Puis le premier mail, écrit en direct par l'IA, que l'on retouche ou fait réécrire (« Réécrire ») ; il reste gardé tel qu'on l'a laissé jusqu'à son départ. « Envoyer par email » l'envoie, ou propose le lendemain 9 h le soir, le dimanche ou un jour férié. Les photos sont reprises au bout d'une semaine. La carte de droite porte l'action du moment : chercher l'adresse, recontrôler, passer en suivi mensuel ou l'arrêter, retirer de la liste. |
 | Nouvelle recherche (`/dashboard/site-care/search`) | Fait entrer des entreprises dans le module, en trois étapes résumées à droite : où chercher (la base du compte ou OpenStreetMap), la zone (pays, métiers, villes ; ou départements et types d'entreprises), puis les sites à garder et leur nombre. |
-| Veille (`/dashboard/site-care/watch`) | Trois colonnes de cartes : les nouveaux soucis (un site piraté passe en premier), les dates qui approchent et les sites disparus. Une date ouvre « Mes prospects » réduit à ses sites. Chaque site est relu environ une fois par semaine (3 sites toutes les 5 minutes). Une notification part dès qu'une relecture trouve un site piraté ou un nouveau point à corriger : toujours pour un piratage, 5 sites par jour au plus pour les points, puis une seule qui renvoie à cette page. Un point que le contrôle précédent n'a pas pu lire (site muet ce jour-là) n'est pas compté comme nouveau. La page de la notification montre le site en bref (pour un site piraté, la photo de ce que sa page d'accueil cache, puis les captures sur ordinateur et téléphone, liens cachés, adresse, prix) et propose le premier message, écrit par le cœur avec Claude et relu avant l'envoi, ou pas de mail. Ce message reste gardé tel qu'il a été relu jusqu'à son envoi ; le bouton « Réécrire » en demande un autre. |
+| Veille (`/dashboard/site-care/watch`) | Trois colonnes de cartes : les nouveaux soucis (un site piraté passe en premier), les dates qui approchent et les sites disparus. Une date ouvre « Mes prospects » réduit à ses sites. Chaque site est relu une fois par semaine, pendant la nuit. Une notification part dès qu'une relecture trouve un site piraté ou un nouveau point à corriger : toujours pour un piratage, 5 sites par jour au plus pour les points, puis une seule qui renvoie à cette page. Un point que le contrôle précédent n'a pas pu lire (site muet ce jour-là) n'est pas compté comme nouveau. La page de la notification montre le site en bref (pour un site piraté, la photo de ce que sa page d'accueil cache, puis les captures sur ordinateur et téléphone, liens cachés, adresse, prix) et propose le premier message, écrit par le cœur avec Claude et relu avant l'envoi, ou pas de mail. Ce message reste gardé tel qu'il a été relu jusqu'à son envoi ; le bouton « Réécrire » en demande un autre. |
 | Assistant (`/dashboard/site-care/assistant`) | Une conversation sur les sites, en mots simples, avec leurs cartes. « Écrire les mails personnalisés de ces sites » fait écrire par l'IA le premier mail de chaque site montré, puis les fait relire un par un (Valider, ou « Pas comme ça » avec une remarque pour le réécrire) avant de proposer l'envoi, programmé au lendemain 9 h le soir, le dimanche ou un jour férié. Un mail programmé s'annule depuis la fiche du site (« Annuler l'envoi programmé »). |
 | Clients en suivi (`/dashboard/site-care/care-plans`) | Les clients en suivi mensuel ; le rapport du mois à envoyer est en tête. |
-| Réglages (`/dashboard/settings/site-care`) | Trois onglets : les prix, quand écrire (avec le métier qui suit « Je suis … » dans le message), les points regardés. Le nom, le site et la photo viennent du profil, commun à tous les modules. |
+| Réglages (`/dashboard/settings/site-care`) | Quatre onglets : les prix, quand écrire (avec le métier qui suit « Je suis … » dans le message), les points regardés, la recherche de nuit. Le nom, le site et la photo viennent du profil, commun à tous les modules. |
 | Page pour le prospect (`/bilan/<adresse>` sur l'hôte des démos) | Ce qui a été vu sur son site, en clair. Pour un site piraté, la photo du bloc caché prise pour la notification, et une vérification que tout le monde peut faire (Ctrl + F sur un mot que seul le texte caché contient). Facultative : le message part sans lien, sauf demande. |
 
 ### D'où viennent les entreprises
@@ -42,12 +42,45 @@ organismes publics et les associations. La recherche lit ensuite chaque site et 
 l'utilisateur a choisi : tous les sites, ceux qui ont un souci, ou ceux qui ont un souci de sécurité (site piraté, pas
 de cadenas, PHP ou WordPress qui n'est plus suivi ou qui s'arrête bientôt). Un site lu n'est jamais relu par une
 recherche suivante, gardé ou non. La ville qui manque sur la carte est retrouvée par la position (geo.api.gouv.fr),
-pour les sites gardés seulement ; quand ce service ne répond pas, la boucle de fond la rattrape entre deux recherches.
+pour les sites gardés seulement ; quand ce service ne répond pas, le travail de fond la rattrape entre deux recherches.
 Les données d'OpenStreetMap sont sous licence ODbL : l'écran crédite ses contributeurs. Les départements
 d'outre-mer ne sont pas proposés.
 
 Dans les deux cas, un site de réseau, une page Facebook ou un mini-site d'annuaire sont laissés de côté, et un site
 gardé sans adresse e-mail reçoit celle de l'entreprise, cherchée sur ses pages (voir « L'adresse e-mail d'un site »).
+
+### La recherche de chaque nuit
+
+Un utilisateur qui a lancé une recherche au moins une fois en reçoit une chaque nuit, sans rien faire : à partir de
+23 h 30 (heure de Paris), s'il ne cherche pas déjà, le module lance une recherche sur OpenStreetMap, toutes les
+familles d'entreprises, en gardant les sites qui ont un souci de sécurité. Elle parcourt les départements suivants :
+d'abord ceux qui ont encore des entreprises listées et jamais lues, puis ceux jamais parcourus, du plus proche de
+Rennes au plus lointain (`FrenchDepartments.NEAREST_TO_RENNES_FIRST`). Quatre départements par nuit par défaut, de un
+à huit ; l'interrupteur et ce nombre sont dans les Réglages (`NightSearchService`).
+
+Une recherche de la nuit se suit et s'arrête comme une autre. Encore en cours à 7 h, elle est arrêtée : les
+entreprises qu'elle n'a pas lues attendent la nuit suivante. Quand elle se termine, l'utilisateur reçoit une
+notification : « Cette nuit : 196 sites lus, 28 gardés, dont 2 piratés. »
+
+### Le travail de fond, à part de l'API
+
+Lire des milliers de sites ne se fait pas dans l'API : une page mal faite peut occuper une lecture plusieurs
+secondes, et l'API ne répondrait plus pendant ce temps. Le travail tourne dans un processus à lui
+(`python -m devleadhunter_site_care.background_process`) : les recherches d'abord, puis les contrôles vieux de plus
+de sept jours, puis les villes qui manquent, et il s'arrête quand il ne reste rien. Tout ce qui reste à faire est en
+base : relancé, il reprend où le précédent s'est arrêté.
+
+La boucle du module dans l'API (`SiteCareWorker`) ne lit plus aucun site. Toutes les vingt secondes, elle lance les
+recherches de la nuit, annonce celles qui sont finies et démarre le processus s'il y a du travail : une recherche à
+toute heure, les contrôles à refaire pendant la nuit seulement. Le processus hérite du dossier, de l'environnement
+et de l'interpréteur de l'API, donc de la même base. Il se met à la priorité la plus basse, un seul travaille sur
+une base à la fois (verrou de fichier), et il s'arrête de lui-même quand sa mémoire dépasse son plafond (700 Mo par
+défaut, `SITE_CARE_BACKGROUND_MEMORY_MB`, lu sous Linux) ou quand l'API qui l'a lancé a disparu. Module coupé ou API
+arrêtée : la boucle l'arrête. Après un arrêt sur erreur, la boucle attend dix minutes avant d'en relancer un.
+
+« Recontrôler » et « Chercher son email », sur la fiche d'un site, restent dans l'API : un seul site, à la demande.
+Une notification levée par le processus (site piraté, point à corriger) est enregistrée et poussée comme les autres ;
+ses photos sont prises par le processus, ou à l'ouverture de la notification s'il s'est arrêté avant.
 
 Une entreprise ne vit que dans le module (`site_care_sites`) jusqu'au premier message. À ce moment elle devient un
 prospect du cœur : par le chemin du cœur lui-même (« garder à la main » un candidat écarté) quand elle vient de la
@@ -111,10 +144,10 @@ plateforme, nom de domaine repris), seule une adresse au nom du site est gardée
 Le contrat est décrit dans `docs/PRODUCT_MODULES.md` du cœur : le cœur n'importe jamais le module, il le découvre.
 
 - **API** : le `pyproject.toml` déclare l'entry point `devleadhunter.product_modules` :
-  `site-care = "devleadhunter_site_care.module:SiteCareModule"`. Le module fournit ses six routers, sa boucle de fond
-  (`SiteCareWorker` : les recherches, puis le recontrôle des sites dont le contrôle a plus de sept jours), ses
-  migrations (`add_site_care_tables`, `add_site_care_open_map_search` puis `add_site_care_page_last_opened_at`, après
-  celles du cœur) et le traitement du beacon de sa page (`site_care_page_opened`).
+  `site-care = "devleadhunter_site_care.module:SiteCareModule"`. Le module fournit ses routers, sa boucle de fond
+  (`SiteCareWorker`, qui surveille le travail fait dans un processus à part : voir « Le travail de fond, à part de
+  l'API »), ses migrations (`SiteCareModule.MIGRATION_NAMES`, après celles du cœur) et le traitement du beacon de sa
+  page (`site_care_page_opened`).
   Il n'ajoute aucune dépendance : `httpx` et `dnspython` sont déjà dans `api/requirements.txt` du cœur.
 - **Envoi** : `SendService` passe par `EmailSendingService.send_via_user_identity` du cœur (expéditeur du compte,
   signature par défaut, pied de désinscription, adresse de réponse captée, journal `email_logs`). Avant d'écrire, il

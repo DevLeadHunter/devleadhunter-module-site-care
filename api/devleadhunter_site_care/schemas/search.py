@@ -78,7 +78,7 @@ class SearchCreateBody(BaseModel):
 
 
 class SearchView(BaseModel):
-    """A search and how far it is."""
+    """A search and how far it is; ``origin_label`` names a search the module launched by itself, None otherwise."""
 
     id: int
     status: str
@@ -93,5 +93,6 @@ class SearchView(BaseModel):
     trades_label: str
     zone_label: str
     note: str | None = None
+    origin_label: str | None = None
     created_at: datetime
     completed_at: datetime | None = None

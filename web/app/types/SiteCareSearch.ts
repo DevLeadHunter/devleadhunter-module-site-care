@@ -56,6 +56,8 @@ export type SiteCareSearch = {
   trades_label: string
   zone_label: string
   note: string | null
+  /** Names a search the module launched by itself (« Recherche de la nuit »), null for one launched by hand. */
+  origin_label: string | null
   created_at: string
   completed_at: string | null
 }

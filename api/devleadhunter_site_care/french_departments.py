@@ -6,7 +6,12 @@ from typing import ClassVar
 
 
 class FrenchDepartments:
-    """Names the French départements a search on the open map goes through."""
+    """
+    Names the French départements a search on the open map goes through.
+
+    ``NEAREST_TO_RENNES_FIRST`` is the order the nightly search follows: every département once, by the distance
+    of its main town to Rennes, where the module's first owner works.
+    """
 
     COUNTRY_CODE: ClassVar[str] = "FR"
     NAMES: ClassVar[dict[str, str]] = {
@@ -109,6 +114,16 @@ class FrenchDepartments:
     }
     # The open map cuts the Rhône in two since Lyon became its own territory: both halves make the département.
     _OPEN_MAP_CODES: ClassVar[dict[str, tuple[str, ...]]] = {"69": ("69D", "69M")}
+    NEAREST_TO_RENNES_FIRST: ClassVar[tuple[str, ...]] = (
+        "35", "53", "22", "56", "44", "49", "50", "61", "72", "14", "85", "29",
+        "37", "79", "17", "86", "27", "41", "28", "76", "45", "78", "36", "95",
+        "92", "16", "75", "91", "60", "94", "93", "77", "18", "87", "23", "80",
+        "33", "24", "58", "89", "62", "19", "03", "02", "10", "59", "63", "51",
+        "47", "46", "15", "40", "08", "52", "55", "21", "82", "32", "12", "71",
+        "64", "43", "42", "81", "31", "69", "65", "48", "01", "39", "54", "25",
+        "70", "57", "88", "07", "26", "09", "11", "90", "74", "73", "38", "34",
+        "30", "68", "84", "67", "66", "05", "04", "13", "83", "06", "2B", "2A",
+    )  # fmt: skip
 
     @classmethod
     def label_of(cls, code: str) -> str:

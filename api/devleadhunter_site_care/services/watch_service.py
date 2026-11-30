@@ -13,7 +13,7 @@ from dataclasses import dataclass
 from datetime import date, datetime, timedelta
 from typing import ClassVar
 
-from sqlalchemy import func, select
+from sqlalchemy import ColumnElement, and_, func, select
 from sqlalchemy.orm import Session
 
 from core.clock import naive_utc_now
@@ -317,10 +317,7 @@ class WatchService:
                 (site_id, website)
                 for site_id, website in db.execute(
                     select(SiteCareSite.id, SiteCareSite.website)
-                    .where(
-                        SiteCareSite.archived_at.is_(None),
-                        SiteCareSite.checked_at < naive_utc_now() - timedelta(days=self._RECHECK_AFTER_DAYS),
-                    )
+                    .where(self._is_due_for_a_recheck())
                     .order_by(SiteCareSite.checked_at)
                     .limit(self._SITES_PER_PASS)
                 ).all()
@@ -529,6 +526,52 @@ class WatchService:
                 else "Il n’a pas été renouvelé à temps. Le jour de l’expiration, le navigateur affichera un "
                 "avertissement à ses visiteurs."
             ),
+        )
+
+    def due_site_count(self, db: Session) -> int:
+        """
+        How many sites wait for their check to be made again.
+
+        Args:
+            db: Active database session.
+
+        Returns:
+            The sites whose last check is older than the watch allows.
+        """
+        return int(db.execute(select(func.count(SiteCareSite.id)).where(self._is_due_for_a_recheck())).scalar() or 0)
+
+    @staticmethod
+    def checked_site_count_since(db: Session, instant: datetime) -> int:
+        """
+        How many sites were checked since an instant.
+
+        Args:
+            db: Active database session.
+            instant: The instant (naive UTC).
+
+        Returns:
+            The sites still followed whose last check is that recent.
+        """
+        return int(
+            db.execute(
+                select(func.count(SiteCareSite.id)).where(
+                    SiteCareSite.archived_at.is_(None), SiteCareSite.checked_at >= instant
+                )
+            ).scalar()
+            or 0
+        )
+
+    async def recheck_due_sites_at_once(self) -> None:
+        """Read again the next sites whose check is old, without the pause the loop of old left between two passes."""
+        self._next_pass_after = 0.0
+        await self.recheck_due_sites()
+
+    @classmethod
+    def _is_due_for_a_recheck(cls) -> ColumnElement[bool]:
+        """A site still followed whose last check is older than the watch allows."""
+        return and_(
+            SiteCareSite.archived_at.is_(None),
+            SiteCareSite.checked_at < naive_utc_now() - timedelta(days=cls._RECHECK_AFTER_DAYS),
         )
 
 

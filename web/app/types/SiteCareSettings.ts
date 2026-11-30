@@ -37,6 +37,17 @@ export type SiteCarePresenter = {
   photo_url: string
 }
 
+/** The search the module launches by itself each night; the API writes its labels, its choices and its next zone. */
+export type SiteCareNightSearch = {
+  is_enabled: boolean
+  departments_per_night: number
+  label: string
+  hint: string
+  departments_label: string
+  department_count_choices: number[]
+  next_zone_label: string
+}
+
 /** Body and answer of `GET` and `PUT /site-care/settings`; `sender_email` is read-only. */
 export type SiteCareSettings = {
   prices: SiteCarePrice[]
@@ -45,4 +56,5 @@ export type SiteCareSettings = {
   points: SiteCareCheckedPoint[]
   presenter: SiteCarePresenter
   sender_email: string | null
+  night_search: SiteCareNightSearch
 }

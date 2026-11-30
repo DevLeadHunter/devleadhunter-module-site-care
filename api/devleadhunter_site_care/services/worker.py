@@ -1,4 +1,11 @@
-"""The module's background loop: it runs the searches, and between two searches keeps the old checks fresh."""
+"""
+The module's loop inside the API: it reads no site, it watches over the work done elsewhere.
+
+Every few seconds it launches the searches of the night that are due, stops those the day caught up with, tells the
+owners what theirs brought, and starts the background process when work is waiting
+(:mod:`devleadhunter_site_care.background_process`). Each of its checks is a few short queries, run off the API's
+event loop.
+"""
 
 from __future__ import annotations
 
@@ -6,44 +13,55 @@ import asyncio
 import logging
 from typing import ClassVar
 
-from devleadhunter_site_care.services.search_service import search_service
-from devleadhunter_site_care.services.watch_service import watch_service
+from devleadhunter_site_care.services.background_process_keeper import BackgroundProcessKeeper
+from devleadhunter_site_care.services.background_work import background_work
+from devleadhunter_site_care.services.night_search_service import night_search_service
 
 logger = logging.getLogger(__name__)
 
 
 class SiteCareWorker:
     """
-    Works while the module is switched on: the core starts :meth:`run_forever` and cancels it with the switch.
+    Runs while the module is switched on: the core starts :meth:`run_forever` and cancels it with the switch.
 
-    A search is worked on batch after batch without a pause; once none is waiting, a few old checks are refreshed
-    and a few towns the open map left unnamed are looked up.
+    Cancelled, it ends the background process it started: a module switched off reads no site.
     """
 
-    _IDLE_SECONDS: ClassVar[float] = 20.0
-    _BUSY_SECONDS: ClassVar[float] = 1.0
+    _SECONDS_BETWEEN_CHECKS: ClassVar[float] = 20.0
+
+    def __init__(self, process_keeper: BackgroundProcessKeeper | None = None) -> None:
+        """
+        Args:
+            process_keeper: Starts and ends the background process; the module's own when omitted.
+        """
+        self._process_keeper: BackgroundProcessKeeper = process_keeper or BackgroundProcessKeeper()
 
     async def run_forever(self) -> None:
-        """Loop until the core cancels the task."""
-        while True:
-            is_search_running: bool = await self.run_once()
-            await asyncio.sleep(self._BUSY_SECONDS if is_search_running else self._IDLE_SECONDS)
+        """Check until the core cancels the task, then end the background process."""
+        try:
+            while True:
+                await self.run_once()
+                await asyncio.sleep(self._SECONDS_BETWEEN_CHECKS)
+        finally:
+            self._process_keeper.stop()
 
     async def run_once(self) -> bool:
         """
-        One pass of the loop.
+        One check of the loop.
 
         Returns:
-            True when a search was worked on (the next pass should follow at once).
+            True when a background process is at work once the check is done.
         """
         try:
-            if await search_service.run_next_batch():
-                return True
-            await watch_service.recheck_due_sites()
-            await search_service.name_missing_towns()
+            await asyncio.to_thread(night_search_service.launch_due_searches)
+            await asyncio.to_thread(night_search_service.stop_searches_at_dawn)
+            await night_search_service.announce_finished_searches()
+            if await asyncio.to_thread(background_work.is_waiting):
+                return self._process_keeper.keep_running()
+            return self._process_keeper.is_running()
         except Exception:
-            logger.exception("[SiteCare] background pass failed")
-        return False
+            logger.exception("[SiteCare] background check failed")
+            return False
 
 
 site_care_worker = SiteCareWorker()

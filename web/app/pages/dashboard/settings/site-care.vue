@@ -2,7 +2,7 @@
   <div class="flex max-w-4xl flex-col gap-7">
     <SiteCarePageHeader
       title="Entretien de sites"
-      description="Vos prix, quand écrire, et ce qui est regardé sur chaque site."
+      description="Vos prix, quand écrire, ce qui est regardé sur chaque site et la recherche de nuit."
     >
       <template v-if="form !== null" #action>
         <SiteCareButton v-if="hasUnsavedChanges" :is-disabled="!canSave" :is-loading="isSaving" @click="saveSettings">
@@ -174,6 +174,32 @@
           </div>
         </template>
 
+        <div v-else-if="activeSection === 'night'" class="flex flex-col">
+          <div class="flex min-h-[68px] items-center justify-between gap-4 py-2.5">
+            <label for="site-care-night-search" class="min-w-0 flex-1">
+              <span class="block text-base text-[var(--app-ink)]">{{ savedSettings.night_search.label }}</span>
+              <span class="mt-1 block text-sm text-[var(--app-ink-soft)]">{{ savedSettings.night_search.hint }}</span>
+            </label>
+            <UiSwitch id="site-care-night-search" v-model="form.isNightSearchEnabled" />
+          </div>
+          <div class="flex min-h-[68px] items-center justify-between gap-4 border-t border-[var(--app-line)] py-2.5">
+            <span id="site-care-night-departments-label" class="min-w-0 text-base text-[var(--app-ink)]">
+              {{ savedSettings.night_search.departments_label }}
+            </span>
+            <div class="w-24 shrink-0">
+              <UiSelectField
+                v-model="form.nightSearchDepartmentCount"
+                :options="nightDepartmentCountOptions"
+                :disabled="!form.isNightSearchEnabled"
+                aria-labelledby="site-care-night-departments-label"
+              />
+            </div>
+          </div>
+          <p class="border-t border-[var(--app-line)] pt-5 text-sm text-[var(--app-ink-soft)]">
+            {{ savedSettings.night_search.next_zone_label }}
+          </p>
+        </div>
+
         <div v-else class="grid gap-x-11 gap-y-8 @3xl:grid-cols-2">
           <div v-for="family in checkedPointFamilies" :key="family.label">
             <h3 class="border-b border-[var(--app-line)] pb-3 text-base font-semibold text-[var(--app-ink)]">
@@ -201,6 +227,7 @@
 <script lang="ts" setup>
 import type { ComputedRef, Ref } from 'vue'
 import type { UseProfilePhotoReturn, UseToastReturn } from '~/types/Composables'
+import type { SelectFieldOption } from '~/types/SelectField'
 import type { SiteCareCheckedPoint, SiteCarePrice, SiteCareSettings } from '../../../types/SiteCareSettings'
 import type {
   SiteCareCheckedPointFamily,
@@ -254,6 +281,14 @@ const SETTINGS_SECTION_TABS: Record<SiteCareSettingsSection, SiteCareSettingsSec
     infoText:
       'Seulement ce que voit un visiteur : la page d’accueil et les réglages publics du nom de domaine. Rien n’est envoyé au site, aucune connexion n’est essayée.',
   },
+  night: {
+    key: 'night',
+    label: 'Recherche de nuit',
+    title: 'Recherche de nuit',
+    infoAccessibleLabel: 'À propos de la recherche de nuit',
+    infoText:
+      'Une recherche de nuit se suit et s’arrête comme une recherche lancée à la main. Encore en cours au lever du jour, elle s’arrête et reprend la nuit suivante.',
+  },
 }
 
 const WRITING_TRIGGER_OPTIONS: SiteCareWritingTriggerOption[] = [
@@ -301,6 +336,16 @@ const checkedPointFamilies: ComputedRef<SiteCareCheckedPointFamily[]> = computed
   }
   return families
 })
+
+const nightDepartmentCountOptions: ComputedRef<SelectFieldOption<number>[]> = computed(
+  (): SelectFieldOption<number>[] =>
+    (savedSettings.value?.night_search.department_count_choices ?? []).map(
+      (departmentCount: number): SelectFieldOption<number> => ({
+        value: departmentCount,
+        label: String(departmentCount),
+      }),
+    ),
+)
 
 const hasUnsavedChanges: ComputedRef<boolean> = computed(
   (): boolean => form.value !== null && JSON.stringify(form.value) !== savedFormSnapshot.value,
@@ -364,6 +409,8 @@ function buildSettingsForm(settings: SiteCareSettings): SiteCareSettingsForm {
     points: settings.points.map((point: SiteCareCheckedPoint): SiteCareCheckedPoint => ({ ...point })),
     presenterRole: settings.presenter.role,
     presenterTagline: settings.presenter.tagline,
+    isNightSearchEnabled: settings.night_search.is_enabled,
+    nightSearchDepartmentCount: settings.night_search.departments_per_night,
   }
 }
 
@@ -390,6 +437,11 @@ function buildSettingsToSave(editedForm: SiteCareSettingsForm, currentSettings: 
       tagline: editedForm.presenterTagline.trim(),
     },
     sender_email: currentSettings.sender_email,
+    night_search: {
+      ...currentSettings.night_search,
+      is_enabled: editedForm.isNightSearchEnabled,
+      departments_per_night: editedForm.nightSearchDepartmentCount,
+    },
   }
 }
 

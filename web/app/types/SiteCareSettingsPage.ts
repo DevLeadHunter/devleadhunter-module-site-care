@@ -14,6 +14,8 @@ export type SiteCareSettingsForm = {
   points: SiteCareCheckedPoint[]
   presenterRole: string
   presenterTagline: string
+  isNightSearchEnabled: boolean
+  nightSearchDepartmentCount: number
 }
 
 export type SiteCareCheckedPointFamily = {
@@ -21,7 +23,7 @@ export type SiteCareCheckedPointFamily = {
   points: SiteCareCheckedPoint[]
 }
 
-export type SiteCareSettingsSection = 'prices' | 'trigger' | 'points'
+export type SiteCareSettingsSection = 'prices' | 'trigger' | 'points' | 'night'
 
 export type SiteCareSettingsSectionTab = {
   key: SiteCareSettingsSection

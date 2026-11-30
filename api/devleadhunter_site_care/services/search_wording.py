@@ -24,6 +24,15 @@ class SearchWording:
     FAILED_NOTE: ClassVar[str] = (
         "La recherche s’est arrêtée sur une erreur. Les sites déjà regardés sont dans la liste."
     )
+    STOPPED_AT_DAWN_NOTE: ClassVar[str] = "Recherche de la nuit arrêtée au lever du jour. La suite la nuit prochaine."
+    NIGHT_SEARCH_LABEL: ClassVar[str] = "Recherche de la nuit"
+    EVERY_DEPARTMENT_DONE: ClassVar[str] = "Tous les départements ont été parcourus."
+    NIGHT_SWITCH_LABEL: ClassVar[str] = "Chercher de nouveaux sites chaque nuit"
+    NIGHT_SWITCH_HINT: ClassVar[str] = (
+        "À partir de 23 h 30, le module parcourt les départements suivants, du plus proche de Rennes au plus "
+        "lointain, et garde les sites qui ont un souci de sécurité. Vous êtes prévenu de ce que la nuit a apporté."
+    )
+    NIGHT_DEPARTMENT_COUNT_LABEL: ClassVar[str] = "Départements par nuit"
 
     @classmethod
     def targets_of(cls, search: SiteCareSearch) -> str:
@@ -102,6 +111,40 @@ class SearchWording:
             f"La base n’avait que {search.imported_count} entreprises pour ces critères. Les recherches "
             "du module Sites web en apportent de nouvelles."
         )
+
+    @classmethod
+    def night_report_of(cls, search: SiteCareSearch, hacked_site_count: int) -> str:
+        """
+        What a search of the night brought, told to its owner in the morning.
+
+        Args:
+            search: The search, once it ended.
+            hacked_site_count: How many of the sites it kept were hacked.
+
+        Returns:
+            « Cette nuit : 196 sites lus, 28 gardés, dont 2 piratés. », and that it broke when it did.
+        """
+        if hacked_site_count == 0:
+            hacked_wording: str = "aucun piraté"
+        else:
+            hacked_wording = f"dont {hacked_site_count} {'piratés' if hacked_site_count > 1 else 'piraté'}"
+        report: str = f"Cette nuit : {cls._read_and_kept_counts(search)}, {hacked_wording}."
+        return f"{report} La recherche s’est arrêtée sur une erreur." if search.status == "failed" else report
+
+    @classmethod
+    def next_night_zone_of(cls, department_codes: list[str]) -> str:
+        """
+        Where the next search of the night will look.
+
+        Args:
+            department_codes: The départements it will go through, none when every one was.
+
+        Returns:
+            « Prochaine nuit : Sarthe (72), Orne (61). », or that nothing is left to go through.
+        """
+        if not department_codes:
+            return cls.EVERY_DEPARTMENT_DONE
+        return f"Prochaine nuit : {', '.join(FrenchDepartments.label_of(code) for code in department_codes)}."
 
     @staticmethod
     def _is_on_open_map(search: SiteCareSearch) -> bool:

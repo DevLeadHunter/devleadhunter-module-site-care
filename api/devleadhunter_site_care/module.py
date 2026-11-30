@@ -85,6 +85,8 @@ class SiteCareModule(ProductModule):
         "add_site_care_open_map_search",
         "add_site_care_page_last_opened_at",
         "add_site_care_email_draft",
+        "add_site_care_night_search",
+        "reread_site_care_unkept_map_businesses",
     )
 
     def load(self) -> None:
@@ -110,7 +112,7 @@ class SiteCareModule(ProductModule):
 
     def background_loops(self) -> list[BackgroundLoop]:
         """
-        The worker that runs the searches and keeps the old checks fresh.
+        The worker that launches the searches of the night and keeps the background process at work.
 
         Returns:
             Its loop.

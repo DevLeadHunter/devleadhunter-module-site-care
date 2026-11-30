@@ -1,4 +1,4 @@
-"""« Réglages »: the user's prices, writing rules, points looked at and the two lines that present him."""
+"""« Réglages »: the user's prices, writing rules, points looked at, nightly search and the two lines that present him."""
 
 from __future__ import annotations
 
@@ -18,8 +18,21 @@ from devleadhunter_site_care.catalog import (
     PointKey,
     WritingTrigger,
 )
-from devleadhunter_site_care.schemas.owner_settings import OwnerSettingsView, PointSwitch, PresenterView, PriceLine
-from devleadhunter_site_care.services.owner_settings_service import OwnerSettings, Presenter, owner_settings_service
+from devleadhunter_site_care.schemas.owner_settings import (
+    NightSearchView,
+    OwnerSettingsView,
+    PointSwitch,
+    PresenterView,
+    PriceLine,
+)
+from devleadhunter_site_care.services.night_search_service import night_search_service
+from devleadhunter_site_care.services.owner_settings_service import (
+    NightSearchSettings,
+    OwnerSettings,
+    Presenter,
+    owner_settings_service,
+)
+from devleadhunter_site_care.services.search_wording import SearchWording
 from devleadhunter_site_care.services.send_service import send_service
 from devleadhunter_site_care.services.site_service import site_service
 
@@ -66,6 +79,17 @@ def _settings_view(db: Session, user_id: int, settings: OwnerSettings) -> OwnerS
             photo_url=settings.presenter.photo_url,
         ),
         sender_email=send_service.sender_email(db, user_id),
+        night_search=NightSearchView(
+            is_enabled=settings.night_search.is_on,
+            departments_per_night=settings.night_search.department_count,
+            label=SearchWording.NIGHT_SWITCH_LABEL,
+            hint=SearchWording.NIGHT_SWITCH_HINT,
+            departments_label=SearchWording.NIGHT_DEPARTMENT_COUNT_LABEL,
+            department_count_choices=list(
+                range(NightSearchSettings.FEWEST_DEPARTMENTS, NightSearchSettings.MOST_DEPARTMENTS + 1)
+            ),
+            next_zone_label=night_search_service.next_zone_label(db, user_id, settings.night_search),
+        ),
     )
 
 
@@ -101,6 +125,13 @@ async def save_settings(
                 PointKey(point.key) for point in body.points if point.key in POINT_KEY_VALUES and not point.is_enabled
             ),
             presenter=Presenter(role=body.presenter.role, tagline=body.presenter.tagline),
+            night_search=(
+                current.night_search
+                if body.night_search is None
+                else NightSearchSettings.within_bounds(
+                    is_on=body.night_search.is_enabled, department_count=body.night_search.departments_per_night
+                )
+            ),
         ),
     )
     site_service.apply_rules_to_all(db, current_user.id, saved.writing_rules)

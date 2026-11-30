@@ -1,5 +1,6 @@
 """
-The owner's settings: prices, writing rules and points looked at, with the catalogue's defaults, and how he is presented.
+The owner's settings: prices, writing rules, points looked at and the nightly search, with their defaults, and how
+he is presented.
 
 His name, his site and his photo come from his profile, which every module shares; this module only keeps the two
 lines that present him in its message and on its page.
@@ -8,6 +9,7 @@ lines that present him in its message and on its page.
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+from typing import ClassVar
 
 from sqlalchemy import select
 from sqlalchemy.orm import Session
@@ -25,7 +27,10 @@ from devleadhunter_site_care.catalog import (
     PointKey,
     WritingTrigger,
 )
-from devleadhunter_site_care.models.owner_settings import SiteCareOwnerSettings
+from devleadhunter_site_care.models.owner_settings import (
+    DEFAULT_NIGHT_SEARCH_DEPARTMENT_COUNT,
+    SiteCareOwnerSettings,
+)
 from devleadhunter_site_care.services.site_summary import WritingRules
 
 _DEFAULT_TAGLINE: str = "Je travaille seul, à distance, pour des entreprises comme la vôtre."
@@ -52,6 +57,40 @@ class Presenter:
     photo_url: str = ""
 
 
+@dataclass(frozen=True)
+class NightSearchSettings:
+    """
+    Whether the module looks for new sites by itself each night, and how far a night goes.
+
+    Attributes:
+        is_on: Whether a search is launched each night.
+        department_count: How many départements a night goes through.
+    """
+
+    FEWEST_DEPARTMENTS: ClassVar[int] = 1
+    MOST_DEPARTMENTS: ClassVar[int] = 8
+
+    is_on: bool = True
+    department_count: int = DEFAULT_NIGHT_SEARCH_DEPARTMENT_COUNT
+
+    @classmethod
+    def within_bounds(cls, *, is_on: bool, department_count: int) -> NightSearchSettings:
+        """
+        The settings of the nightly search, a night kept between one département and the most it can go through.
+
+        Args:
+            is_on: Whether a search is launched each night.
+            department_count: How many départements the owner asks for.
+
+        Returns:
+            The settings.
+        """
+        return cls(
+            is_on=is_on,
+            department_count=max(cls.FEWEST_DEPARTMENTS, min(int(department_count), cls.MOST_DEPARTMENTS)),
+        )
+
+
 @dataclass
 class OwnerSettings:
     """
@@ -63,6 +102,7 @@ class OwnerSettings:
         trigger: When a site deserves a message.
         disabled_points: The points not looked at.
         presenter: Who writes.
+        night_search: Whether new sites are looked for each night, and in how many départements.
     """
 
     prices: dict[CorrectionKey, int | None] = field(
@@ -72,6 +112,7 @@ class OwnerSettings:
     trigger: WritingTrigger = WritingTrigger.FIX
     disabled_points: frozenset[PointKey] = frozenset()
     presenter: Presenter = field(default_factory=Presenter)
+    night_search: NightSearchSettings = field(default_factory=NightSearchSettings)
 
     @property
     def writing_rules(self) -> WritingRules:
@@ -114,6 +155,9 @@ class OwnerSettingsService:
             trigger=WritingTrigger(row.trigger),
             disabled_points=frozenset(PointKey(key) for key in row.disabled_points or [] if key in POINT_KEY_VALUES),
             presenter=presenter,
+            night_search=NightSearchSettings.within_bounds(
+                is_on=row.is_night_search_on, department_count=row.night_search_department_count
+            ),
         )
         for correction in CORRECTIONS:
             stored: object = (row.prices or {}).get(correction.key.value)
@@ -148,6 +192,8 @@ class OwnerSettingsService:
         row.disabled_points = sorted(point.value for point in settings.disabled_points)
         row.presenter_role = settings.presenter.role.strip()[:160]
         row.presenter_tagline = settings.presenter.tagline.strip()[:300]
+        row.is_night_search_on = settings.night_search.is_on
+        row.night_search_department_count = settings.night_search.department_count
         db.commit()
         return self.get(db, user_id)
 
