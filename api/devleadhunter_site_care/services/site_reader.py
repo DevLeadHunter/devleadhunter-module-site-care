@@ -32,7 +32,7 @@ from services.prospect_search.trade_catalog import TradeCatalog, TradeProfile
 from services.public_url_guard import PublicOnlyAsyncTransport
 from services.website_liveness_service import WebsiteLivenessService
 
-from devleadhunter_site_care.catalog import NOT_AN_OWN_SITE_HOSTS, AddressDoubt
+from devleadhunter_site_care.catalog import NOT_AN_OWN_SITE_HOSTS, OUTLET_LIST_PAGES, AddressDoubt
 
 logger = logging.getLogger(__name__)
 
@@ -294,6 +294,8 @@ class SiteReading:
 class SiteAddress:
     """Reads the parts of a website address."""
 
+    _LANGUAGE_PATH_SEGMENT: ClassVar[re.Pattern[str]] = re.compile(r"[a-z]{2}(?:[-_][a-z]{2})?")
+
     @staticmethod
     def host_of(website: str) -> str:
         """
@@ -323,6 +325,24 @@ class SiteAddress:
         if written.startswith("mailto:"):
             return True
         return "@" in urlparse(written if "//" in written else f"https://{written}").netloc
+
+    @classmethod
+    def is_an_outlet_page(cls, website: str) -> bool:
+        """
+        Whether an address leads to one outlet's page on a network's site (« …/garages/dijon »).
+
+        Args:
+            website: The address, with or without its scheme.
+
+        Returns:
+            True when its path goes through the page that lists the network's outlets (« garages », « agences »…)
+            on to one of them; a page of a business's own site (« /contact », « /agence/ ») is no outlet's.
+        """
+        path: str = urlparse(website if "//" in website else f"https://{website}").path.lower()
+        segments: list[str] = [segment for segment in path.split("/") if segment]
+        while segments and cls._LANGUAGE_PATH_SEGMENT.fullmatch(segments[0]):
+            segments.pop(0)
+        return len(segments) > 1 and segments[0] in OUTLET_LIST_PAGES
 
     @staticmethod
     def bare_host(host: str) -> str:
@@ -392,7 +412,7 @@ class SiteAddress:
         """
         if SiteAddress.is_a_mailbox(website) or host in HomePageFacts.PUBLIC_MAILBOX_DOMAINS:
             return False
-        if any(marker in host for marker in NOT_AN_OWN_SITE_HOSTS):
+        if SiteAddress.is_an_outlet_page(website) or any(marker in host for marker in NOT_AN_OWN_SITE_HOSTS):
             return False
         if WebsiteLivenessService.is_placeholder_host(WebsiteLivenessService.normalize_url(website)):
             return False

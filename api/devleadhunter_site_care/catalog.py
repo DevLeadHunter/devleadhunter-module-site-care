@@ -379,6 +379,27 @@ NOT_AN_OWN_SITE_HOSTS: tuple[str, ...] = (
     "youtube.",
     "tiktok.",
 )
+# Where a network's site lists its outlets (« …/garages/dijon »): a page below is never a business's own site.
+OUTLET_LIST_PAGES: frozenset[str] = frozenset(
+    {
+        "a-proximite-de-chez-vous",
+        "agence",
+        "agences",
+        "all-dealers",
+        "boutiques",
+        "centre",
+        "centres",
+        "centres-auto",
+        "concessions",
+        "garages",
+        "implantations",
+        "magasins",
+        "nos-agences",
+        "nos-centres",
+        "nos-magasins",
+        "points-de-vente",
+    }
+)
 
 SEARCH_SOURCE_LABELS: dict[SearchSource, str] = {
     SearchSource.OWN_BASE: "Ma base",

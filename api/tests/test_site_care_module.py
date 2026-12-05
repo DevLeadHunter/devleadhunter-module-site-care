@@ -236,6 +236,26 @@ class TestSearch:
         assert search["imported_count"] == 1
         assert [site["domain"] for site in listing["sites"]] == ["jardins-guillot.test"]
 
+    def test_a_network_s_page_for_one_outlet_is_left_out(
+        self,
+        client: TestClient,
+        auth_headers: dict[str, str],
+        db: Session,
+        owner: User,
+        core_search: ProspectSearch,
+        readings: dict[str, SiteReading],
+    ) -> None:
+        _candidate(db, owner, core_search, "Jardins Guillot", "jardins-guillot.test")
+        outlet_page_id = _candidate(db, owner, core_search, "Réseau Jardins Reims", "reseau-jardins.test")
+        db.get(ProspectSearchCandidate, outlet_page_id).website = "https://www.reseau-jardins.test/agences/reims/"
+        db.commit()
+
+        search = _run_search(client, auth_headers, trades=[], country="FR", cities=[], count=10)
+        listing = client.get(f"{_SITES}?tab=all", headers=auth_headers).json()
+
+        assert search["imported_count"] == 1
+        assert [site["domain"] for site in listing["sites"]] == ["jardins-guillot.test"]
+
     def test_a_business_already_in_the_module_is_never_brought_twice(
         self,
         client: TestClient,

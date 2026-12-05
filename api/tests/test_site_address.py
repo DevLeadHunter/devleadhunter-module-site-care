@@ -1,4 +1,4 @@
-"""What counts as a business's own site: never an email address written in its place, nor its mailbox's provider."""
+"""What counts as a business's own site: never an email address, its mailbox's provider or a network's outlet page."""
 
 from __future__ import annotations
 
@@ -38,8 +38,25 @@ class TestSiteAddress:
             "https://www.plomberie-guillot.test/",
             "http://plomberie-guillot.free.fr/",
             "https://plomberie-guillot.test/@actualites",
+            "https://plomberie-guillot.test/contact",
+            "https://plomberie-guillot.test/agence/",
+            "https://plomberie-guillot.test/realisations/salle-de-bain",
         ],
     )
     def test_a_business_s_own_site_stays_its_own(self, website: str) -> None:
         assert not SiteAddress.is_a_mailbox(website)
+        assert not SiteAddress.is_an_outlet_page(website)
         assert _is_own_site(website)
+
+    @pytest.mark.parametrize(
+        "website",
+        [
+            "https://www.reseau-auto.test/garages/dijon?utm_source=google",
+            "https://reseau-auto.test/centres/reseau-auto-chartres-ouest-b11.html",
+            "https://recrutement.reseau-paysage.test/agence/atlantique-la-rochelle/",
+            "https://reseau-auto.test/fr/fr/agences/mulhouse",
+        ],
+    )
+    def test_a_network_s_page_for_one_outlet_is_no_business_s_site(self, website: str) -> None:
+        assert SiteAddress.is_an_outlet_page(website)
+        assert not _is_own_site(website)
