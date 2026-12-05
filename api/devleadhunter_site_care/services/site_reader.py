@@ -308,6 +308,23 @@ class SiteAddress:
         return urlparse(website if "//" in website else f"https://{website}").netloc.lower().split("@")[-1]
 
     @staticmethod
+    def is_a_mailbox(website: str) -> bool:
+        """
+        Whether an address given for a site is a mailbox (« contact@orange.fr », « mailto:… »).
+
+        Args:
+            website: The address, with or without its scheme.
+
+        Returns:
+            True when an « @ » stands before the host: what follows it is the mailbox's provider, never the
+            business's site.
+        """
+        written: str = website.strip().lower()
+        if written.startswith("mailto:"):
+            return True
+        return "@" in urlparse(written if "//" in written else f"https://{written}").netloc
+
+    @staticmethod
     def bare_host(host: str) -> str:
         """The host without « www. », as a visitor names the site."""
         return host.removeprefix("www.")
@@ -370,8 +387,11 @@ class SiteAddress:
             google_category: The category of its Google listing, when it has one.
 
         Returns:
-            False for a page on someone else's platform, a directory's mini-site or a network's outlet.
+            False for an email address, a mailbox provider's own site (« orange.fr »), a page on someone else's
+            platform, a directory's mini-site or a network's outlet.
         """
+        if SiteAddress.is_a_mailbox(website) or host in HomePageFacts.PUBLIC_MAILBOX_DOMAINS:
+            return False
         if any(marker in host for marker in NOT_AN_OWN_SITE_HOSTS):
             return False
         if WebsiteLivenessService.is_placeholder_host(WebsiteLivenessService.normalize_url(website)):

@@ -159,11 +159,11 @@ class OpenMapAnswer:
         The address of a business's site as the map writes it, with its scheme.
 
         Returns:
-            None when the address is unreadable or points inside a site (« …/magasins/rennes »): such a page is an
-            outlet's or a directory's, and the site belongs to someone else.
+            None when the address is unreadable, is an email address, or points inside a site
+            (« …/magasins/rennes »): such a page is an outlet's or a directory's, and the site belongs to someone else.
         """
         address: str = cls._first_of(written)
-        if not address or " " in address:
+        if not address or " " in address or SiteAddress.is_a_mailbox(address):
             return None
         website: str = address if "://" in address else f"https://{address}"
         parsed: ParseResult = urlparse(website)

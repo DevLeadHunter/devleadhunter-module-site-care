@@ -12,6 +12,8 @@ from fastapi.testclient import TestClient
 from sqlalchemy import create_engine, inspect, select, text
 from sqlalchemy.orm import Session
 
+from models.user import User
+
 from devleadhunter_site_care.catalog import BusinessFamily
 from devleadhunter_site_care.migrations import add_site_care_open_map_search
 from devleadhunter_site_care.models.map_business import SiteCareMapBusiness
@@ -103,6 +105,18 @@ class TestAnswer:
             {"name": "Mairie de Rennes", "office": "government", "website": "https://mairie-rennes.test"},
             {"name": "Parc de Rennes", "website": "https://parc-rennes.test"},
             {"craft": "painter", "website": "https://peintre-sans-nom.test"},
+        )
+
+        businesses = OpenMapAnswer.businesses_of(answer, _EVERY_FAMILY)
+
+        assert [business.business_name for business in businesses] == ["Plomberie Guillot"]
+
+    def test_an_email_address_written_as_the_site_is_left_out(self) -> None:
+        answer = _answer(
+            _plumber("Plomberie Guillot", "plomberie-guillot.test"),
+            {"name": "Le Bistrot", "amenity": "restaurant", "website": "https://le.bistrot@orange.fr"},
+            {"name": "Hôtel du Port", "tourism": "hotel", "contact:website": "hotel.du.port@wanadoo.fr"},
+            {"name": "Plomberie Imbert", "craft": "plumber", "website": "mailto:plomberie.imbert@gmail.com"},
         )
 
         businesses = OpenMapAnswer.businesses_of(answer, _EVERY_FAMILY)
@@ -351,6 +365,40 @@ class TestOpenMapSearch:
         second = _run_search(client, auth_headers, departments=["35"], keep_rule="all", count=50)
 
         assert (second["checked_count"], second["imported_count"]) == (1, 1)
+
+    def test_a_business_stored_with_an_email_address_as_its_site_is_never_read(
+        self,
+        client: TestClient,
+        auth_headers: dict[str, str],
+        db: Session,
+        owner: User,
+        open_map_answers: dict[str, str],
+        readings: dict[str, SiteReading],
+    ) -> None:
+        db.add(
+            SiteCareMapBusiness(
+                user_id=owner.id,
+                department="29",
+                family=BusinessFamily.FOOD.value,
+                map_reference="node/99",
+                business_name="Le Bistrot",
+                trade="Restaurant",
+                website="https://le.bistrot@orange.fr",
+                host="orange.fr",
+            )
+        )
+        db.commit()
+        open_map_answers["29"] = _answer(_plumber("Plomberie Guillot", "plomberie-guillot.test"))
+
+        search = _run_search(client, auth_headers, departments=["29"], keep_rule="all", count=50)
+        listing = client.get(f"{_SITES}?tab=all", headers=auth_headers).json()
+
+        assert (search["checked_count"], search["imported_count"]) == (1, 1)
+        assert [site["domain"] for site in listing["sites"]] == ["plomberie-guillot.test"]
+        passed_over = db.execute(
+            select(SiteCareMapBusiness).where(SiteCareMapBusiness.host == "orange.fr")
+        ).scalar_one()
+        assert passed_over.read_at is not None and passed_over.was_kept is False
 
     def test_a_search_stops_at_the_count_asked_and_leaves_the_rest_unread(
         self,

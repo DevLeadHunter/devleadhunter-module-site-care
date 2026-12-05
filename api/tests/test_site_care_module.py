@@ -215,6 +215,27 @@ class TestSearch:
 
         assert search["imported_count"] == 1
 
+    def test_an_email_address_or_a_mailbox_provider_given_as_the_site_is_left_out(
+        self,
+        client: TestClient,
+        auth_headers: dict[str, str],
+        db: Session,
+        owner: User,
+        core_search: ProspectSearch,
+        readings: dict[str, SiteReading],
+    ) -> None:
+        _candidate(db, owner, core_search, "Jardins Guillot", "jardins-guillot.test")
+        mailbox_written_as_site_id = _candidate(db, owner, core_search, "Jardins Noël", "orange.fr")
+        db.get(ProspectSearchCandidate, mailbox_written_as_site_id).website = "https://jardins.noel@orange.fr"
+        db.commit()
+        _candidate(db, owner, core_search, "Jardins Imbert", "wanadoo.fr")
+
+        search = _run_search(client, auth_headers, trades=[], country="FR", cities=[], count=10)
+        listing = client.get(f"{_SITES}?tab=all", headers=auth_headers).json()
+
+        assert search["imported_count"] == 1
+        assert [site["domain"] for site in listing["sites"]] == ["jardins-guillot.test"]
+
     def test_a_business_already_in_the_module_is_never_brought_twice(
         self,
         client: TestClient,

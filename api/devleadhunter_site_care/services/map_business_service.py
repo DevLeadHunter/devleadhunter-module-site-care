@@ -120,7 +120,8 @@ class MapBusinessService:
             wanted_count: How many sites the batch reads.
 
         Returns:
-            The businesses, oldest listed first; one whose site entered the module another way is passed over.
+            The businesses, oldest listed first; one whose site entered the module another way, or whose address
+            is not its own site, is passed over.
         """
         sites: list[SiteToRead] = []
         last_looked_at_id: int = 0
@@ -144,7 +145,8 @@ class MapBusinessService:
             last_looked_at_id = rows[-1].id
             hosts_in_module: set[str] = self._hosts_in_module(db, search.user_id, [row.host for row in rows])
             for row in rows:
-                if row.host in hosts_in_module:
+                is_own_site: bool = SiteAddress.is_own_site(row.website, row.host, row.business_name, row.trade)
+                if row.host in hosts_in_module or not is_own_site:
                     row.read_at, row.was_kept = naive_utc_now(), False
                     continue
                 sites.append(
