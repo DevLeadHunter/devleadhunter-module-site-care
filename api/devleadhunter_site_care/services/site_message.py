@@ -23,6 +23,7 @@ from devleadhunter_site_care.services.site_wording import LeadWording, LeadWordi
 _OFFER_NOTE_FIXED: str = "Une seule fois. Vous payez après la correction."
 _OFFER_NOTE_QUOTED: str = "Je vous donne le prix avant de commencer. Vous payez après la correction."
 _URL_PATTERN: re.Pattern[str] = re.compile(r"https?://[^\s<]+")
+_REPLY_PREFIXES_PATTERN: re.Pattern[str] = re.compile(r"^(re\s*:\s*)+", re.IGNORECASE)
 # What reassures an owner before a correction: on his site itself, or on the settings of his domain name.
 _SITE_REASSURANCES: tuple[str, ...] = (
     "Je fais d’abord une sauvegarde complète.",
@@ -162,6 +163,45 @@ class SiteMessageWriter:
                 "Bonne journée,",
             ],
         )
+
+    def follow_up(self, first_subject: str) -> OutgoingMessage | None:
+        """
+        The module's own follow-up to a first message left without an answer.
+
+        Args:
+            first_subject: The subject of the first message, which the follow-up answers.
+
+        Returns:
+            The follow-up, or None when no point leads the site.
+        """
+        lead: SitePoint | None = self._summary.lead
+        if lead is None:
+            return None
+        return OutgoingMessage(
+            subject=self.follow_up_subject(first_subject),
+            paragraphs=[
+                "Bonjour,",
+                f"Je reviens vers vous au sujet du site {self._of_business()} : {self._lower_first(lead.fact)}",
+                "Tout est expliqué sur la page que j’ai préparée pour vous, avec la façon de le vérifier "
+                f"vous-même : {self._subject.page_url}",
+                "Si cela ne vous intéresse pas, dites-le-moi et je ne vous recontacte plus.",
+                "Bonne journée,",
+            ],
+        )
+
+    @staticmethod
+    def follow_up_subject(first_subject: str) -> str:
+        """
+        The subject of a follow-up: the first message's, answered.
+
+        Args:
+            first_subject: The subject of the first message.
+
+        Returns:
+            « Re : … », never stacked on a subject that already answers.
+        """
+        bare_subject: str = _REPLY_PREFIXES_PATTERN.sub("", first_subject.strip())
+        return f"Re : {bare_subject}"
 
     def monthly_report(self, checked_at: datetime) -> OutgoingMessage:
         """

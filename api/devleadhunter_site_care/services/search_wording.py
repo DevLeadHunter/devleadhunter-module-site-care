@@ -24,6 +24,9 @@ class SearchWording:
     FAILED_NOTE: ClassVar[str] = (
         "La recherche s’est arrêtée sur une erreur. Les sites déjà regardés sont dans la liste."
     )
+    SOURCE_UNAVAILABLE_NOTE: ClassVar[str] = (
+        "La liste des entreprises n’a pas pu être lue. Les sites déjà gardés sont dans la liste : relancez plus tard."
+    )
     STOPPED_AT_DAWN_NOTE: ClassVar[str] = "Recherche de la nuit arrêtée au lever du jour. La suite la nuit prochaine."
     NIGHT_SEARCH_LABEL: ClassVar[str] = "Recherche de la nuit"
     EVERY_DEPARTMENT_DONE: ClassVar[str] = "Tous les départements ont été parcourus."

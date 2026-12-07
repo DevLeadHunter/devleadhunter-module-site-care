@@ -26,7 +26,9 @@ from devleadhunter_site_care.schemas.site import (
     CarePlanStartBody,
     SiteDetail,
     SiteEmailBody,
+    SiteFollowUpBody,
     SiteListResponse,
+    SiteProof,
     SiteSendBody,
 )
 from devleadhunter_site_care.schemas.site_email import SiteEmailDraftBody, SiteEmailDraftChanges
@@ -36,6 +38,7 @@ from devleadhunter_site_care.services.send_service import send_service
 from devleadhunter_site_care.services.site_email_drafts import SiteEmailDrafts, site_email_drafts
 from devleadhunter_site_care.services.site_email_requests import SiteEmailRequest, SiteEmailRewrite, site_email_requests
 from devleadhunter_site_care.services.site_evidence import SiteEvidence
+from devleadhunter_site_care.services.site_message import SiteMessageWriter
 from devleadhunter_site_care.services.site_points import SitePoint
 from devleadhunter_site_care.services.site_service import SiteCareError, site_service
 from devleadhunter_site_care.services.site_views import site_views
@@ -227,6 +230,7 @@ async def stream_email_draft(
     signature_name: str | None = send_service.default_signature_name(db, current_user.id)
     is_new_email_asked: bool = body.rewrite or rewrite is not None
     kept_draft: dict[str, Any] | None = None if is_new_email_asked else SiteEmailDrafts.kept_draft_of(site)
+    await send_service.prepare_proof(db, site, settings)
     db.commit()
     return StreamingResponse(
         server_sent_events(
@@ -236,6 +240,83 @@ async def stream_email_draft(
         media_type="text/event-stream",
         headers=SERVER_SENT_EVENTS_HEADERS,
     )
+
+
+@router.post("/{site_id}/follow-up/draft/stream")
+async def stream_follow_up_draft(
+    site_id: int,
+    body: SiteEmailDraftBody,
+    current_user: User = Depends(get_current_active_user),
+    db: Session = Depends(get_db),
+) -> StreamingResponse:
+    """
+    Have Claude write the one follow-up of a site already written to, sent to the page step by step.
+
+    Same events as the first email. The follow-up answers the first email: its subject is « Re : … » whatever was
+    written.
+
+    Raises:
+        HTTPException: 409 when no follow-up can leave for the site, with the reason in French.
+    """
+    site: SiteCareSite = _owned_site(db, current_user, site_id)
+    settings: OwnerSettings = owner_settings_service.get(db, current_user.id)
+    rewrite: SiteEmailRewrite | None = (
+        SiteEmailRewrite(feedback=body.feedback, subject=body.previous_subject, body=body.previous_body)
+        if body.feedback
+        else None
+    )
+    try:
+        request: SiteEmailRequest = site_email_requests.follow_up_of(db, site, settings, rewrite=rewrite)
+    except SiteCareError as exc:
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(exc)) from exc
+    signature_name: str | None = send_service.default_signature_name(db, current_user.id)
+    is_new_email_asked: bool = body.rewrite or rewrite is not None
+    kept_draft: dict[str, Any] | None = None if is_new_email_asked else SiteEmailDrafts.kept_draft_of(site)
+    forced_subject: str = SiteMessageWriter.follow_up_subject(request.brief.fallback.subject)
+    db.commit()
+    return StreamingResponse(
+        server_sent_events(
+            site_email_drafts.events(
+                request, signature_name, site_id=site.id, kept_draft=kept_draft, forced_subject=forced_subject
+            ),
+            SiteEmailDrafts.EVENT_NAMES,
+        ),
+        media_type="text/event-stream",
+        headers=SERVER_SENT_EVENTS_HEADERS,
+    )
+
+
+@router.post("/{site_id}/follow-up/send", response_model=SiteDetail)
+async def send_follow_up(
+    site_id: int,
+    body: SiteFollowUpBody,
+    current_user: User = Depends(get_current_active_user),
+    db: Session = Depends(get_db),
+) -> SiteDetail:
+    """Send the one follow-up of the site as the owner read it, now or at ``send_at``; 409 when it cannot leave."""
+    site: SiteCareSite = _owned_site(db, current_user, site_id)
+    try:
+        await send_service.send_or_schedule_follow_up(
+            db, site, subject=body.subject, body=body.body, send_at=body.send_at
+        )
+    except SiteCareError as exc:
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(exc)) from exc
+    return site_views.detail(db, site, owner_settings_service.get(db, current_user.id))
+
+
+@router.delete("/{site_id}/follow-up/scheduled", response_model=SiteDetail)
+async def cancel_scheduled_follow_up(
+    site_id: int,
+    current_user: User = Depends(get_current_active_user),
+    db: Session = Depends(get_db),
+) -> SiteDetail:
+    """Call off the follow-up planned for the site; 409 when none is waiting to leave."""
+    site: SiteCareSite = _owned_site(db, current_user, site_id)
+    try:
+        send_service.cancel_scheduled_follow_up(db, site)
+    except SiteCareError as exc:
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(exc)) from exc
+    return site_views.detail(db, site, owner_settings_service.get(db, current_user.id))
 
 
 @router.put("/{site_id}/email-draft", status_code=status.HTTP_204_NO_CONTENT)
@@ -272,6 +353,22 @@ async def get_site_screenshots(
         website_url=site.website,
         problem_view=SiteEvidence.problem_view_of(lead),
     )
+
+
+@router.get("/{site_id}/proof", response_model=SiteProof)
+async def get_site_proof(
+    site_id: int,
+    current_user: User = Depends(get_current_active_user),
+    db: Session = Depends(get_db),
+) -> SiteProof:
+    """
+    The photograph that proves what was seen on a hacked site, with the day it was taken.
+
+    It is the one set of photographs of the site, the same its notification and its public page show; it is taken
+    when the site has none yet. A site that was not hacked shows no proof.
+    """
+    site: SiteCareSite = _owned_site(db, current_user, site_id)
+    return await site_views.proof(db, site, owner_settings_service.get(db, current_user.id))
 
 
 @router.post("/{site_id}/care-plan", response_model=SiteDetail)

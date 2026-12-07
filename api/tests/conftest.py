@@ -22,10 +22,13 @@ from sqlalchemy.orm import Session, sessionmaker
 import services.case_screenshots_service as case_screenshots_module
 from api.v1.product_module_mounting import include_product_module_routers
 from core.database import get_db
+from core.product_modules.notification_detail import NotificationProblemPhotograph
 from core.product_modules.registry import product_module_registry
 from enums.sending_provider import SendingProvider
 from models.user import User
+from schemas.notification import NotificationScreenshotsOut
 from services.auth_service import AuthService
+from services.case_screenshots_service import CaseScreenshotsService
 from services.product_module_service import product_module_service
 from tests.conftest import *  # noqa: F403
 
@@ -90,6 +93,39 @@ def open_map_answers(monkeypatch: pytest.MonkeyPatch) -> dict[str, str]:
     monkeypatch.setattr(OpenMapDirectory, "businesses_of", businesses_of)
     monkeypatch.setattr(TownLocator, "town_at", town_at)
     return answer_by_department
+
+
+@pytest.fixture(autouse=True)
+def proof_photographs(monkeypatch: pytest.MonkeyPatch) -> dict[str, Any]:
+    """
+    The core never photographs a site in a test.
+
+    Returns:
+        ``photograph``: what the core hands when the proof of a case is asked for on the spot (a test sets it to None
+        for a photograph that cannot be taken); ``asked``: the cases it was asked for on the spot; ``started``: the
+        cases whose photographs were started in the background.
+    """
+    photographs: dict[str, Any] = {
+        "photograph": NotificationProblemPhotograph(
+            url="https://photos.example/preuve.png", full_url=None, taken_at=CHECK_DAY
+        ),
+        "asked": [],
+        "started": [],
+    }
+
+    async def problem_photograph_now(
+        _self: CaseScreenshotsService, _db: Session, **case: Any
+    ) -> NotificationProblemPhotograph | None:
+        photographs["asked"].append(case["case_key"])
+        return photographs["photograph"]
+
+    async def page_screenshots(_self: CaseScreenshotsService, _db: Session, **case: Any) -> NotificationScreenshotsOut:
+        photographs["started"].append(case["case_key"])
+        return NotificationScreenshotsOut(status="pending")
+
+    monkeypatch.setattr(CaseScreenshotsService, "problem_photograph_now", problem_photograph_now)
+    monkeypatch.setattr(CaseScreenshotsService, "page_screenshots", page_screenshots)
+    return photographs
 
 
 @pytest.fixture

@@ -643,9 +643,17 @@ class TestEmailsReadAgainInTheAssistant:
         service: AssistantService = AssistantService()
 
         listed = asyncio.run(service.answer(db, owner.id, "Les sites à contacter", [], CHECK_DAY))
-        prepared = asyncio.run(service.answer(db, owner.id, listed.next_questions[0], [], CHECK_DAY))
+        prepared = asyncio.run(service.answer(db, owner.id, "Écris à ces sites", [], CHECK_DAY))
 
-        assert listed.next_questions[0] == AssistantService.WRITE_EMAILS_QUESTION
+        writing_path: str = f"/dashboard/site-care/assistant/writing?sites={site_to_write['id']}"
+        assert listed.action is not None and (listed.action.label, listed.action.to) == (
+            "Écrire au plus récent",
+            writing_path,
+        )
+        assert prepared.action is not None and (prepared.action.label, prepared.action.to) == (
+            "Écrire le mail de ce site",
+            writing_path,
+        )
         assert prepared.email_review is not None
         assert (prepared.email_review.record_ids, prepared.cards) == ([site_to_write["id"]], [])
 
@@ -939,7 +947,7 @@ class TestCareAndWatch:
         )
         assert (date_card["sites_label"], date_card["action_label"]) == (
             "2 sites, dont 1 avec une adresse email",
-            "Voir ces 2 prospects",
+            "Voir les sites à contacter",
         )
         assert date_card["detail"] == "Après cette date, ces sites ne reçoivent plus de correctifs de sécurité."
         assert (narrowed["watch_date_label"], narrowed["matching_count"]) == (

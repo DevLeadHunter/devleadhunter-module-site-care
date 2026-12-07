@@ -4,6 +4,9 @@ The assistant of the sites: a conversation in plain words, answered from the own
 The language model holds the conversation and picks the tools below; each tool reads the database and hands back
 facts, lines and charts. The model never reads the database itself and the page only draws what a tool found. While
 the model is off, the words of the question alone pick one tool.
+
+The sites to contact come from the lists the screens read (:mod:`site_lists`): the most recent first, the same counts
+and the same batch of emails written in a row, so an answer never disagrees with « À contacter ».
 """
 
 from __future__ import annotations
@@ -15,14 +18,15 @@ from typing import ClassVar
 from sqlalchemy import ColumnElement, and_, func, select
 from sqlalchemy.orm import Session
 
-from models.email_log import EmailLog
 from schemas.module_assistant import (
+    AssistantAction,
     AssistantBar,
     AssistantChart,
     AssistantEmailReview,
     AssistantHighlight,
     AssistantHome,
     AssistantPastExchange,
+    AssistantRow,
     AssistantSuggestion,
 )
 from services.module_assistant_engine import (
@@ -35,13 +39,23 @@ from services.module_assistant_engine import (
 )
 from services.prospect_search.trade_catalog import TradeCatalog
 
-from devleadhunter_site_care.catalog import KIND_LABELS, IssueKind, SiteTab
+from devleadhunter_site_care.catalog import KIND_LABELS, ContactIssue, IssueKind, SiteTab
 from devleadhunter_site_care.models.site import SiteCareSite
 from devleadhunter_site_care.schemas.assistant import SiteCareAssistantAnswer
 from devleadhunter_site_care.schemas.site import SiteDetail, SiteListItem
 from devleadhunter_site_care.services.care_plan_service import care_plan_service
+from devleadhunter_site_care.services.night_hours import NightHours
+from devleadhunter_site_care.services.owner_clock import OwnerClock
 from devleadhunter_site_care.services.owner_settings_service import OwnerSettings, owner_settings_service
-from devleadhunter_site_care.services.site_email_requests import site_email_requests
+from devleadhunter_site_care.services.send_service import send_service
+from devleadhunter_site_care.services.site_list_views import Counts, SiteListViews, site_list_views
+from devleadhunter_site_care.services.site_lists import (
+    ContactCandidate,
+    ContactedSite,
+    SiteLists,
+    ToContactPage,
+    site_lists,
+)
 from devleadhunter_site_care.services.site_message import Money
 from devleadhunter_site_care.services.site_service import SiteListing, site_service
 from devleadhunter_site_care.services.site_views import site_views
@@ -52,11 +66,14 @@ class AssistantService:
     """Answers questions about the sites, with the language model's tools or the words of the question alone."""
 
     CARDS_SHOWN: ClassVar[int] = 6
-    EMAILS_PREPARED: ClassVar[int] = 10
+    ROWS_SHOWN: ClassVar[int] = 3
+    CONTACTED_ROWS_SHOWN: ClassVar[int] = 5
     BARS_SHOWN: ClassVar[int] = 6
     WATCH_LINES_SHOWN: ClassVar[int] = 8
     TEXT_MAXIMUM_LENGTH: ClassVar[int] = 60
     SITE_PATH: ClassVar[str] = "/dashboard/site-care/sites"
+    CONTACTED_PATH: ClassVar[str] = "/dashboard/site-care/contacted"
+    WRITING_PATH: ClassVar[str] = "/dashboard/site-care/assistant/writing"
     WATCH_PATH: ClassVar[str] = "/dashboard/site-care/watch"
     CARE_PLANS_PATH: ClassVar[str] = "/dashboard/site-care/care-plans"
     SUBJECT: ClassVar[str] = (
@@ -65,36 +82,53 @@ class AssistantService:
         "coordonnées, site daté, présentation dans Google. Il propose d’écrire au propriétaire avec un prix pour "
         "la correction, surveille les sites (la veille) et suit les clients qui paient un entretien mensuel."
     )
-    HACKED_QUESTION: ClassVar[str] = "Les sites piratés à contacter"
+    WRITE_TO_HACKED_QUESTION: ClassVar[str] = f"Écris à {SiteLists.WRITING_BATCH_SIZE} sites piratés"
+    OUTDATED_OF_THE_WEEK_QUESTION: ClassVar[str] = "Les sites pas à jour de la semaine"
+    OPENED_QUESTION: ClassVar[str] = "Qui a ouvert son mail ?"
     COUNT_QUESTION: ClassVar[str] = "Combien de sites par type de souci ?"
-    REPLIES_QUESTION: ClassVar[str] = "Qui m’a répondu ou a ouvert sa page ?"
-    RISK_QUESTION: ClassVar[str] = "Les sites avec une version à risque"
-    WRITE_EMAILS_QUESTION: ClassVar[str] = "Écrire les mails personnalisés de ces sites"
     EMAIL_WRITING_WORDS: ClassVar[tuple[str, ...]] = ("écri", "prépar", "rédig")
+    WRITING_ORDER_STARTS: ClassVar[tuple[str, ...]] = ("écri", "ecri", "contacte")
+    NO_EMAIL_WORDS: ClassVar[tuple[str, ...]] = ("sans adresse", "sans e-mail", "sans email", "sans mail")
     NEXT_QUESTIONS_SHOWN: ClassVar[int] = 3
-    HOME: ClassVar[AssistantHome] = AssistantHome(
-        lead="Posez une question sur vos sites, ou touchez une suggestion pour l’envoyer.",
-        suggestions=[
-            AssistantSuggestion(label=HACKED_QUESTION, tone="red", icon="i-lucide-shield-alert"),
-            AssistantSuggestion(label=COUNT_QUESTION, tone="violet", icon="i-lucide-chart-no-axes-column"),
-            AssistantSuggestion(label=REPLIES_QUESTION, tone="green", icon="i-lucide-mail"),
-            AssistantSuggestion(label=RISK_QUESTION, tone="amber", icon="i-lucide-triangle-alert"),
-        ],
+    HOME_LEAD: ClassVar[str] = "Posez une question sur vos sites, ou touchez une suggestion pour l’envoyer."
+    QUESTIONS_ALWAYS_OFFERED: ClassVar[tuple[AssistantSuggestion, ...]] = (
+        AssistantSuggestion(label=OUTDATED_OF_THE_WEEK_QUESTION, tone="amber", icon="i-lucide-triangle-alert"),
+        AssistantSuggestion(label=OPENED_QUESTION, tone="green", icon="i-lucide-mail-open"),
+        AssistantSuggestion(label=COUNT_QUESTION, tone="violet", icon="i-lucide-chart-no-axes-column"),
     )
+    QUESTIONS_AFTER_A_TOOL: ClassVar[dict[str, tuple[str, ...]]] = {
+        "compter_sites": (WRITE_TO_HACKED_QUESTION, OUTDATED_OF_THE_WEEK_QUESTION),
+        "suivi_sites_contactes": (COUNT_QUESTION,),
+    }
+    QUESTIONS_BY_DEFAULT: ClassVar[tuple[str, ...]] = (OPENED_QUESTION, COUNT_QUESTION)
     COUNTED_KINDS: ClassVar[tuple[IssueKind, ...]] = tuple(
         kind for kind in IssueKind if kind not in (IssueKind.OK, IssueKind.REVIEW)
     )
-    KIND_WORDS_IN_QUESTIONS: ClassVar[tuple[tuple[IssueKind, tuple[str, ...]], ...]] = (
-        (IssueKind.HACK, ("pirat", "hack")),
-        (IssueKind.RISK, ("risque", "php")),
-        (IssueKind.LATE, ("retard", "mise à jour", "mises à jour", "wordpress")),
-        (IssueKind.SECURITY, ("sécurité", "cadenas", "https")),
-        (IssueKind.MOBILE, ("téléphone", "mobile")),
-        (IssueKind.CONTACT, ("coordonnées",)),
-        (IssueKind.DATED, ("daté", "vieux", "ancien")),
-        (IssueKind.GOOGLE, ("google",)),
-        (IssueKind.MAIL, ("mail",)),
+    SEARCHED_ISSUES: ClassVar[tuple[ContactIssue, ...]] = tuple(
+        issue for issue in ContactIssue if issue != ContactIssue.ALL
     )
+    MAIN_ISSUE_WORDS_IN_QUESTIONS: ClassVar[tuple[tuple[ContactIssue, tuple[str, ...]], ...]] = (
+        (ContactIssue.HACK, ("pirat", "hack")),
+        (ContactIssue.OUTDATED, ("pas à jour", "pas a jour")),
+    )
+    PRECISE_ISSUE_WORDS_IN_QUESTIONS: ClassVar[tuple[tuple[ContactIssue, tuple[str, ...]], ...]] = (
+        (ContactIssue.RISK, ("risque", "php")),
+        (ContactIssue.LATE, ("retard", "mise à jour", "mises à jour", "wordpress")),
+        (ContactIssue.SECURITY, ("sécurité", "cadenas", "https")),
+        (ContactIssue.MOBILE, ("téléphone", "mobile")),
+        (ContactIssue.CONTACT, ("coordonnées",)),
+        (ContactIssue.DATED, ("daté", "vieux", "ancien")),
+        (ContactIssue.GOOGLE, ("google",)),
+        (ContactIssue.MAIL, ("mail",)),
+    )
+    ISSUE_NOUNS: ClassVar[dict[ContactIssue, tuple[str, str]]] = {
+        ContactIssue.HACK: ("site piraté", "sites piratés"),
+        ContactIssue.OUTDATED: ("site pas à jour", "sites pas à jour"),
+    }
+    PLAIN_NOUNS: ClassVar[tuple[str, str]] = ("site", "sites")
+    WEEK_PERIOD: ClassVar[str] = "semaine"
+    NIGHT_PERIOD: ClassVar[str] = "nuit"
+    PERIODS: ClassVar[tuple[str, ...]] = (WEEK_PERIOD, NIGHT_PERIOD)
     TAB_CHOICES: ClassVar[dict[str, SiteTab]] = {
         "a_ecrire": SiteTab.TO_WRITE,
         "ecrits": SiteTab.WRITTEN,
@@ -103,15 +137,56 @@ class AssistantService:
         "a_revoir": SiteTab.REVIEW,
         "tous": SiteTab.ALL,
     }
-    TAB_WORDINGS: ClassVar[dict[SiteTab, str]] = {
-        SiteTab.TO_WRITE: "à contacter",
-        SiteTab.WRITTEN: "déjà contactés",
-        SiteTab.NO_EMAIL: "sans adresse e-mail",
-        SiteTab.NOTHING: "sans souci relevé",
-        SiteTab.REVIEW: "à revoir",
-        SiteTab.ALL: "en tout",
+    TAB_WORDINGS: ClassVar[dict[SiteTab, tuple[str, str]]] = {
+        SiteTab.TO_WRITE: ("à contacter", "à contacter"),
+        SiteTab.WRITTEN: ("déjà contacté", "déjà contactés"),
+        SiteTab.NO_EMAIL: ("sans adresse e-mail", "sans adresse e-mail"),
+        SiteTab.NOTHING: ("sans souci relevé", "sans souci relevé"),
+        SiteTab.REVIEW: ("à revoir", "à revoir"),
+        SiteTab.ALL: ("en tout", "en tout"),
     }
     GROUPINGS: ClassVar[tuple[str, ...]] = ("souci", "etat", "ville", "metier")
+
+    def home(self, db: Session, user_id: int) -> AssistantHome:
+        """
+        The questions offered before the first one, each of them leading somewhere.
+
+        Args:
+            db: Active database session.
+            user_id: The owner.
+
+        Returns:
+            The order to write to hacked sites first, worded with the sites it opens and left out when no hacked
+            site is left to write to, then the questions always offered.
+        """
+        writing_question: str | None = self.writing_to_hacked_question(db, user_id)
+        suggestions: list[AssistantSuggestion] = list(self.QUESTIONS_ALWAYS_OFFERED)
+        if writing_question is not None:
+            suggestions.insert(0, AssistantSuggestion(label=writing_question, tone="red", icon="i-lucide-shield-alert"))
+        return AssistantHome(lead=self.HOME_LEAD, suggestions=suggestions)
+
+    def writing_to_hacked_question(self, db: Session, user_id: int) -> str | None:
+        """
+        The order to write to the hacked sites, worded with the sites it opens, so it never promises ten emails
+        when three are left.
+
+        Args:
+            db: Active database session.
+            user_id: The owner.
+
+        Returns:
+            « Écris à 10 sites piratés » while ten or more are left, « Écris aux 3 sites piratés », « Écris au site
+            piraté »; None when no hacked site is left to write to.
+        """
+        settings: OwnerSettings = owner_settings_service.get(db, user_id)
+        batch_size: int = len(site_lists.writing_batch(db, user_id, settings, issue=ContactIssue.HACK))
+        if batch_size == 0:
+            return None
+        if batch_size == 1:
+            return "Écris au site piraté"
+        if batch_size < SiteLists.WRITING_BATCH_SIZE:
+            return f"Écris aux {batch_size} sites piratés"
+        return self.WRITE_TO_HACKED_QUESTION
 
     async def answer(
         self, db: Session, user_id: int, question: str, history: Sequence[AssistantPastExchange], now: datetime
@@ -135,15 +210,20 @@ class AssistantService:
         )
         if outcome is None:
             return self.answer_from_words(db, user_id, question, now)
-        cards: list[SiteListItem] = [card for card in outcome.cards if isinstance(card, SiteListItem)]
         return SiteCareAssistantAnswer(
             text=outcome.text,
-            cards=cards,
+            cards=[card for card in outcome.cards if isinstance(card, SiteListItem)],
+            rows=list(outcome.rows),
+            rest_label=outcome.rest_label,
+            action=outcome.action,
             chart=outcome.chart,
             highlight=outcome.highlight,
             email_review=outcome.email_review,
             next_questions=self._next_questions(
-                outcome.next_questions or [self.COUNT_QUESTION, self.REPLIES_QUESTION], cards
+                db,
+                user_id,
+                outcome.next_questions or list(self.QUESTIONS_BY_DEFAULT),
+                has_action=outcome.action is not None,
             ),
             context=outcome.context,
         )
@@ -164,33 +244,38 @@ class AssistantService:
         tool_name, arguments = self.tool_call_of_words(question)
         tool: AssistantTool = next(tool for tool in self.tools(now) if tool.name == tool_name)
         result: AssistantToolResult = tool.run(db, user_id, arguments)
-        next_questions: list[str] = [self.COUNT_QUESTION, self.REPLIES_QUESTION]
-        if tool_name == "compter_sites":
-            next_questions = [self.HACKED_QUESTION, self.RISK_QUESTION]
-        elif tool_name == "suivi_sites_contactes":
-            next_questions = [self.COUNT_QUESTION]
-        cards: list[SiteListItem] = [card for card in result.cards if isinstance(card, SiteListItem)]
         return SiteCareAssistantAnswer(
             text=result.sentence,
-            cards=cards,
+            cards=[card for card in result.cards if isinstance(card, SiteListItem)],
+            rows=list(result.rows),
+            rest_label=result.rest_label,
+            action=result.action,
             chart=result.chart,
             highlight=result.highlight,
             email_review=result.email_review,
-            next_questions=self._next_questions(next_questions, cards),
+            next_questions=self._next_questions(
+                db,
+                user_id,
+                list(self.QUESTIONS_AFTER_A_TOOL.get(tool_name, self.QUESTIONS_BY_DEFAULT)),
+                has_action=result.action is not None,
+            ),
         )
 
     @classmethod
-    def asks_for_emails(cls, question: str) -> bool:
+    def asks_to_write(cls, question: str) -> bool:
         """
-        Whether a question asks to write the emails of some sites.
+        Whether a question asks to write to some sites.
 
         Args:
             question: The owner's words, or a question offered to him.
 
         Returns:
-            True when it speaks of emails to write, prepare or draft.
+            True when it is an order to write or to contact (« Écris à 10 sites piratés »), or speaks of emails to
+            write, prepare or draft.
         """
-        words: str = question.lower()
+        words: str = question.lower().strip()
+        if words.startswith(cls.WRITING_ORDER_STARTS):
+            return True
         return "mail" in words and any(word in words for word in cls.EMAIL_WRITING_WORDS)
 
     @classmethod
@@ -205,8 +290,16 @@ class AssistantService:
             The tool its words ask for, and its arguments.
         """
         words: str = question.lower()
-        if cls.asks_for_emails(question):
-            return "preparer_mails", {}
+        arguments: AssistantToolArguments = {}
+        if "cette nuit" in words:
+            arguments["periode"] = cls.NIGHT_PERIOD
+        elif "semaine" in words:
+            arguments["periode"] = cls.WEEK_PERIOD
+        main_issue: ContactIssue | None = cls._issue_in(words, cls.MAIN_ISSUE_WORDS_IN_QUESTIONS)
+        if cls.asks_to_write(question):
+            if main_issue is not None:
+                arguments["kind"] = main_issue.value
+            return "preparer_mails", arguments
         if any(word in words for word in ("répon", "ouvert", "relanc")):
             return "suivi_sites_contactes", {}
         if any(word in words for word in ("combien", "répartition", "par type")):
@@ -215,14 +308,20 @@ class AssistantService:
             return "veille", {}
         if "client" in words or "suivi" in words:
             return "clients_en_suivi", {}
-        arguments: AssistantToolArguments = {}
-        kind: IssueKind | None = next(
-            (known for known, kind_words in cls.KIND_WORDS_IN_QUESTIONS if any(word in words for word in kind_words)),
-            None,
+        is_without_email: bool = any(word in words for word in cls.NO_EMAIL_WORDS)
+        issue: ContactIssue | None = main_issue or cls._issue_in(
+            words,
+            tuple(
+                (precise_issue, issue_words)
+                for precise_issue, issue_words in cls.PRECISE_ISSUE_WORDS_IN_QUESTIONS
+                if not (is_without_email and precise_issue == ContactIssue.MAIL)
+            ),
         )
-        if kind is not None:
-            arguments["kind"] = kind.value
-        if "déjà" in words or "contactés" in words:
+        if issue is not None:
+            arguments["kind"] = issue.value
+        if is_without_email:
+            arguments["tab"] = "sans_email"
+        elif "déjà" in words or "contactés" in words:
             arguments["tab"] = "ecrits"
         elif "tous les sites" in words:
             arguments["tab"] = "tous"
@@ -238,24 +337,33 @@ class AssistantService:
         Returns:
             The tools, each closed over the moment of the question.
         """
+        issue_parameter: dict[str, object] = {
+            "type": "string",
+            "enum": [issue.value for issue in self.SEARCHED_ISSUES],
+            "description": (
+                "Type de souci : hack (site piraté), outdated (site pas à jour : version à risque ou mise à jour "
+                "en retard, hors sites piratés), risk (version de PHP à risque), late (WordPress ou autre logiciel "
+                "pas à jour), security (cadenas, https), mail (e-mails, SPF, DMARC), mobile (affichage sur "
+                "téléphone), contact (coordonnées), dated (allure ancienne), google (présentation dans Google)."
+            ),
+        }
+        period_parameter: dict[str, object] = {
+            "type": "string",
+            "enum": list(self.PERIODS),
+            "description": (
+                "Pour les sites à contacter seulement : semaine (trouvés depuis sept jours), nuit (trouvés cette nuit)."
+            ),
+        }
         return [
             AssistantTool(
                 name="chercher_sites",
                 description=(
-                    "Liste des sites qui passent les filtres, les plus pressants d’abord, avec leur nombre ; la "
-                    "page affiche les six premiers en cartes. Sans filtre : les sites à contacter."
+                    "Liste des sites qui passent les filtres, avec leur nombre. Sans filtre : les sites à "
+                    "contacter, les plus récents d’abord ; la page affiche les trois premiers et un bouton qui "
+                    "ouvre l’écriture de leurs mails."
                 ),
                 parameters={
-                    "kind": {
-                        "type": "string",
-                        "enum": [kind.value for kind in self.COUNTED_KINDS],
-                        "description": (
-                            "Type de souci : hack (site piraté), security (cadenas, https), risk (version de PHP à "
-                            "risque), late (WordPress ou autre logiciel pas à jour), mail (e-mails, SPF, DMARC), "
-                            "mobile (affichage sur téléphone), contact (coordonnées), dated (allure ancienne), "
-                            "google (présentation dans Google)."
-                        ),
-                    },
+                    "kind": issue_parameter,
                     "text": {
                         "type": "string",
                         "description": "Une ville, un nom d’entreprise ou une adresse de site, cherché tel quel.",
@@ -268,16 +376,17 @@ class AssistantService:
                             "rien_a_signaler, a_revoir, tous."
                         ),
                     },
+                    "periode": period_parameter,
                 },
-                run=self._search,
+                run=lambda db, user_id, arguments: self._search(db, user_id, arguments, now),
             ),
             AssistantTool(
                 name="preparer_mails",
                 description=(
-                    "Prépare le premier mail de chaque site à contacter (dix au plus) : la page les fait écrire par "
-                    "l’IA et les lui montre un par un pour qu’il les valide avant tout envoi. À appeler quand il "
-                    "demande d’écrire ou de préparer les mails ; pour les sites d’un échange précédent, reprends leurs "
-                    "« id »."
+                    "Choisit les sites à qui écrire un premier mail (dix au plus, les plus récents) : la page les "
+                    "montre avec un bouton qui ouvre l’écriture des mails, relus un par un avant tout envoi. À "
+                    "appeler quand il demande d’écrire, de préparer des mails ou de contacter des sites ; pour les "
+                    "sites d’un échange précédent, reprends leurs « id »."
                 ),
                 parameters={
                     "site_ids": {
@@ -286,18 +395,18 @@ class AssistantService:
                         "description": "Les « id » des sites, tels que les outils les ont donnés.",
                     },
                     "kind": {
-                        "type": "string",
-                        "enum": [kind.value for kind in self.COUNTED_KINDS],
-                        "description": "Sans « site_ids » : le type de souci des sites à contacter (hack, risk…).",
+                        **issue_parameter,
+                        "description": "Sans « site_ids » : le type de souci des sites à contacter (hack, outdated…).",
                     },
+                    "periode": period_parameter,
                 },
-                run=self._prepare_emails,
+                run=lambda db, user_id, arguments: self._prepare_emails(db, user_id, arguments, now),
             ),
             AssistantTool(
                 name="compter_sites",
                 description=(
-                    "Répartition de tous les sites contrôlés, que la page affiche en graphique à barres : par type "
-                    "de souci, état (à contacter, contactés…), ville ou métier."
+                    "Répartition que la page affiche en graphique à barres : les sites à contacter par type de "
+                    "souci, ou tous les sites contrôlés par état (à contacter, contactés…), ville ou métier."
                 ),
                 parameters={"group_by": {"type": "string", "enum": list(self.GROUPINGS)}},
                 run=self._count,
@@ -305,10 +414,10 @@ class AssistantService:
             AssistantTool(
                 name="suivi_sites_contactes",
                 description=(
-                    "Où en sont les messages envoyés : sites contactés, réponses reçues, pages ouvertes par les "
-                    "propriétaires, et le site à regarder d’abord."
+                    "Où en sont les mails partis : combien, qui a répondu, qui a ouvert le lien de sa page ; la "
+                    "page affiche ces prospects en lignes."
                 ),
-                run=lambda db, user_id, _arguments: self._contacted(db, user_id),
+                run=lambda db, user_id, _arguments: self._contacted(db, user_id, now),
             ),
             AssistantTool(
                 name="detail_site",
@@ -342,150 +451,212 @@ class AssistantService:
             ),
         ]
 
-    def _search(self, db: Session, user_id: int, arguments: AssistantToolArguments) -> AssistantToolResult:
+    def _search(
+        self, db: Session, user_id: int, arguments: AssistantToolArguments, now: datetime
+    ) -> AssistantToolResult:
         """
-        The sites of a tab that match the filters.
+        The sites that match the filters: the sites to contact unless another tab is asked for.
 
         Args:
             db: Active database session.
             user_id: The owner.
             arguments: The filters the model or the words gave.
+            now: The moment, naive UTC.
 
         Returns:
-            Their count and the most pressing lines; a town or a name the tab does not hold is looked for among
-            every site.
+            Their count and their first lines; a town or a name no site to contact holds is looked for among every
+            site.
         """
         settings: OwnerSettings = owner_settings_service.get(db, user_id)
         tab: SiteTab = self.TAB_CHOICES[
             AssistantArgumentReader.choice(arguments, "tab", list(self.TAB_CHOICES), default="a_ecrire")
         ]
-        kind_value: str = AssistantArgumentReader.choice(
-            arguments, "kind", [kind.value for kind in self.COUNTED_KINDS], default=""
-        )
-        kind: IssueKind | None = IssueKind(kind_value) if kind_value else None
+        issue: ContactIssue = self._issue_of(arguments)
         text: str | None = AssistantArgumentReader.words(arguments, "text", longest=self.TEXT_MAXIMUM_LENGTH)
-        listing: SiteListing = self._listing(db, user_id, tab, kind, text)
-        if listing.matching_count == 0 and text is not None and tab != SiteTab.ALL:
+        if tab == SiteTab.TO_WRITE:
+            period: str = AssistantArgumentReader.choice(arguments, "periode", self.PERIODS, default="")
+            found_since: datetime | None = self._period_start(period, now)
+            page: ToContactPage = site_lists.to_contact(
+                db, user_id, issue=issue, text=text, limit=self.CARDS_SHOWN, offset=0, found_since=found_since
+            )
+            if page.matching_count > 0 or text is None:
+                return self._to_contact_result(db, user_id, settings, page, issue, text, found_since, period)
             tab = SiteTab.ALL
-            listing = self._listing(db, user_id, tab, kind, text)
-        described: str = self.TAB_WORDINGS[tab]
-        if kind is not None:
-            described += f" avec le souci « {KIND_LABELS[kind]} »"
-        if text is not None:
-            described += f" pour « {text} »"
+        listing: SiteListing = self._listing(db, user_id, tab, issue, text)
         found: int = listing.matching_count
-        cards: list[SiteListItem] = site_views.list_response(db, listing, settings).sites
-        if found == 0:
-            sentence: str = f"Aucun site {described}."
-        elif found > len(cards):
-            sentence = f"{self._sites_label(found)} {described}. Voici les {len(cards)} plus pressants."
-        else:
-            sentence = f"{self._sites_label(found)} {described}."
+        one, several = self.TAB_WORDINGS[tab]
+        described: str = (
+            f"{self._counted_sites(found, issue)} {one if found <= 1 else several}{self._narrowed_by(issue, text)}"
+        )
+        cards: list[SiteListItem] = site_views.list_items(db, listing.sites, settings)
         return AssistantToolResult(
-            facts={
-                "nombre": found,
-                "filtres": described,
-                "affiches": [
-                    {
-                        "id": card.id,
-                        "entreprise": card.business_name,
-                        "metier": card.trade_label,
-                        "ville": card.city,
-                        "site": card.domain,
-                        "souci_principal": card.lead.kind_label,
-                        "constat": card.lead.sentence,
-                        "aussi": card.also,
-                        "prix_a_proposer": card.price_label,
-                        "etat": card.state.label,
-                    }
-                    for card in cards
-                ],
-            },
-            sentence=sentence,
+            facts={"nombre": found, "filtres": described, "affiches": self._card_facts(cards)},
+            sentence=f"{described}.",
             cards=cards,
+            rows=self._site_rows(listing.sites[: self.ROWS_SHOWN], settings),
+            rest_label=Counts.others(found - min(found, self.ROWS_SHOWN)),
         )
 
-    def _prepare_emails(self, db: Session, user_id: int, arguments: AssistantToolArguments) -> AssistantToolResult:
+    def _to_contact_result(
+        self,
+        db: Session,
+        user_id: int,
+        settings: OwnerSettings,
+        page: ToContactPage,
+        issue: ContactIssue,
+        text: str | None,
+        found_since: datetime | None,
+        period: str,
+    ) -> AssistantToolResult:
         """
-        The sites to write a first email to, ten at most: the ones the model named, else those of one kind of issue.
+        What a search among the sites to contact gives the page.
 
         Args:
             db: Active database session.
             user_id: The owner.
-            arguments: The sites the model named, or the kind of issue of the sites to contact.
+            settings: His settings.
+            page: The first sites found, with their count.
+            issue: The kind of issue they were narrowed to.
+            text: The words they were narrowed to, None for none.
+            found_since: The instant they were found from, None for every site.
+            period: The period asked for, empty for none.
 
         Returns:
-            Their count and names, with the emails to review; only the sites a first email can leave for are kept.
+            Their count, their three most recent lines and the button that writes the most recent ones in a row.
         """
-        settings: OwnerSettings = owner_settings_service.get(db, user_id)
-        named_sites: list[SiteCareSite | None] = [
-            site_service.get(db, user_id, site_id)
-            for site_id in AssistantArgumentReader.whole_numbers(arguments, "site_ids")
-        ]
-        sites: list[SiteCareSite] = [site for site in named_sites if site is not None]
-        if not sites:
-            kind_value: str = AssistantArgumentReader.choice(
-                arguments, "kind", [kind.value for kind in self.COUNTED_KINDS], default=""
+        found: int = page.matching_count
+        when: str = "à contacter"
+        if found_since is not None:
+            found_word: str = "trouvés" if found > 1 else "trouvé"
+            when = (
+                f"{found_word} cette nuit"
+                if period == self.NIGHT_PERIOD
+                else f"{found_word} depuis {OwnerClock.weekday(found_since)}"
             )
-            sites = site_service.list_sites(
-                db,
-                user_id,
-                tab=SiteTab.TO_WRITE,
-                trade=None,
-                kind=kind_value or None,
-                text=None,
-                limit=self.EMAILS_PREPARED,
-                offset=0,
-            ).sites
-        writable_sites: list[SiteCareSite] = [
-            site for site in sites if site_email_requests.refusal_of(db, site, settings) is None
-        ][: self.EMAILS_PREPARED]
-        if not writable_sites:
-            return AssistantToolResult(
-                facts={"nombre": 0}, sentence="Aucun de ces sites ne peut recevoir de premier mail pour l’instant."
-            )
-        names: list[str] = [site.business_name for site in writable_sites]
-        emails_label: str = f"{len(writable_sites)} mail{'s' if len(writable_sites) > 1 else ''}"
+        described: str = f"{self._counted_sites(found, issue)} {when}{self._narrowed_by(issue, text)}"
+        if found == 0:
+            return AssistantToolResult(facts={"nombre": 0, "filtres": described}, sentence=f"{described}.")
+        cards: list[SiteListItem] = site_views.list_items(db, page.sites, settings)
+        batch: list[SiteCareSite] = site_lists.writing_batch(
+            db, user_id, settings, issue=issue, text=text, found_since=found_since
+        )
         return AssistantToolResult(
-            facts={"nombre": len(writable_sites), "sites": names},
-            sentence=f"{emails_label} à relire : {', '.join(names)}.",
-            email_review=AssistantEmailReview(label=emails_label, record_ids=[site.id for site in writable_sites]),
+            facts={"nombre": found, "filtres": described, "affiches": self._card_facts(cards)},
+            sentence=f"{described}.",
+            cards=cards,
+            rows=self._site_rows(page.sites[: self.ROWS_SHOWN], settings),
+            rest_label=Counts.others(found - min(found, self.ROWS_SHOWN)),
+            action=self._writing_action(SiteListViews.writing_label(len(batch)), batch),
         )
 
-    def _next_questions(self, questions: list[str], cards: list[SiteListItem]) -> list[str]:
+    def _prepare_emails(
+        self, db: Session, user_id: int, arguments: AssistantToolArguments, now: datetime
+    ) -> AssistantToolResult:
         """
-        The questions offered under an answer: writing the emails first, when it shows sites to contact.
+        The sites to write a first email to, ten at most: the ones the model named, else the most recent to contact.
 
         Args:
-            questions: The questions the model or the words offered.
-            cards: The sites the answer shows.
+            db: Active database session.
+            user_id: The owner.
+            arguments: The sites the model named, or the kind of issue and the period of the sites to contact.
+            now: The moment, naive UTC.
 
         Returns:
-            The questions, three at most.
+            Their lines and the button that opens the writing of their emails; only the sites a first email can
+            leave for are kept.
         """
-        if not any(card.tab == SiteTab.TO_WRITE and card.email for card in cards):
-            return questions
-        other_questions: list[str] = [question for question in questions if not self.asks_for_emails(question)]
-        return [self.WRITE_EMAILS_QUESTION, *other_questions][: self.NEXT_QUESTIONS_SHOWN]
+        settings: OwnerSettings = owner_settings_service.get(db, user_id)
+        issue: ContactIssue = self._issue_of(arguments)
+        named_sites: list[SiteCareSite] = [
+            site
+            for site in site_lists.sites_of(db, AssistantArgumentReader.whole_numbers(arguments, "site_ids"))
+            if site.user_id == user_id and site.archived_at is None
+        ]
+        sites: list[SiteCareSite]
+        if named_sites:
+            sites = [site for site in named_sites if send_service.first_message_refusal(db, site, settings) is None][
+                : SiteLists.WRITING_BATCH_SIZE
+            ]
+            if not sites:
+                return AssistantToolResult(
+                    facts={"nombre": 0}, sentence="Aucun de ces sites ne peut recevoir de premier mail pour l’instant."
+                )
+            sentence: str = (
+                "Voici le site à qui écrire." if len(sites) == 1 else f"Voici les {len(sites)} sites à qui écrire."
+            )
+        else:
+            period: str = AssistantArgumentReader.choice(arguments, "periode", self.PERIODS, default="")
+            sites = site_lists.writing_batch(
+                db, user_id, settings, issue=issue, found_since=self._period_start(period, now)
+            )
+            if not sites:
+                return AssistantToolResult(
+                    facts={"nombre": 0},
+                    sentence=f"{self._counted_sites(0, issue)} à contacter{self._narrowed_by(issue, None)}.",
+                )
+            one, several = self.ISSUE_NOUNS.get(issue, self.PLAIN_NOUNS)
+            sentence = (
+                f"Voici le {one} le plus récent{self._narrowed_by(issue, None)}."
+                if len(sites) == 1
+                else f"Voici les {len(sites)} {several} les plus récents{self._narrowed_by(issue, None)}."
+            )
+        return AssistantToolResult(
+            facts={"nombre": len(sites), "sites": [site.business_name for site in sites]},
+            sentence=sentence,
+            rows=self._site_rows(sites[: self.ROWS_SHOWN], settings),
+            rest_label=Counts.others(len(sites) - self.ROWS_SHOWN),
+            action=self._writing_action(
+                "Écrire le mail de ce site" if len(sites) == 1 else f"Écrire les mails de ces {len(sites)} sites",
+                sites,
+            ),
+            email_review=AssistantEmailReview(
+                label=Counts.plural(len(sites), "mail", "mails"), record_ids=[site.id for site in sites]
+            ),
+        )
 
-    def _listing(
-        self, db: Session, user_id: int, tab: SiteTab, kind: IssueKind | None, text: str | None
-    ) -> SiteListing:
+    def _next_questions(self, db: Session, user_id: int, questions: list[str], *, has_action: bool) -> list[str]:
+        """
+        The questions offered under an answer.
+
+        Args:
+            db: Active database session.
+            user_id: The owner.
+            questions: The questions the model or the words offered.
+            has_action: Whether the answer already carries the button that writes the emails.
+
+        Returns:
+            The questions, three at most; none asks to write when the button does it, and the order to write to
+            hacked sites says how many are left, or goes when none is.
+        """
+        kept: list[str] = []
+        for question in questions:
+            if has_action and self.asks_to_write(question):
+                continue
+            if question != self.WRITE_TO_HACKED_QUESTION:
+                kept.append(question)
+                continue
+            writing_question: str | None = self.writing_to_hacked_question(db, user_id)
+            if writing_question is not None:
+                kept.append(writing_question)
+        return kept[: self.NEXT_QUESTIONS_SHOWN]
+
+    def _listing(self, db: Session, user_id: int, tab: SiteTab, issue: ContactIssue, text: str | None) -> SiteListing:
         """The first sites of a tab that match a kind of issue and some words."""
         return site_service.list_sites(
             db,
             user_id,
             tab=tab,
             trade=None,
-            kind=kind.value if kind else None,
+            kind=None,
             text=text,
             limit=self.CARDS_SHOWN,
             offset=0,
+            condition=site_lists.issue_filter(issue),
         )
 
     def _count(self, db: Session, user_id: int, arguments: AssistantToolArguments) -> AssistantToolResult:
         """
-        The sites checked, split one way.
+        The sites split one way: those to contact by kind of issue, else every site checked.
 
         Args:
             db: Active database session.
@@ -495,20 +666,37 @@ class AssistantService:
         Returns:
             The total and the chart, largest first.
         """
+        grouping: str = AssistantArgumentReader.choice(arguments, "group_by", self.GROUPINGS, default="souci")
+        if grouping == "souci":
+            candidates: list[ContactCandidate] = site_lists.candidates(db, user_id)
+            if not candidates:
+                return AssistantToolResult(facts={"nombre": 0}, sentence="Aucun site à contacter pour l’instant.")
+            return self._chart_result(
+                f"{Counts.plural(len(candidates), 'site', 'sites')} à contacter",
+                len(candidates),
+                "Sites à contacter par type de souci",
+                {
+                    KIND_LABELS[kind]: sum(
+                        1
+                        for candidate in candidates
+                        if site_lists.has_issue(ContactIssue(kind.value), candidate.kinds_filter)
+                    )
+                    for kind in self.COUNTED_KINDS
+                },
+            )
         owned: ColumnElement[bool] = self._owned_sites_condition(user_id)
         total: int = self._count_sites(db, owned)
         if total == 0:
             return AssistantToolResult(facts={"nombre": 0}, sentence="Aucun site contrôlé pour l’instant.")
-        grouping: str = AssistantArgumentReader.choice(arguments, "group_by", self.GROUPINGS, default="souci")
         counts: dict[str, int]
         if grouping == "etat":
             title: str = "Sites par état"
             counts = {
-                self.TAB_WORDINGS[tab].capitalize(): self._count_sites(db, and_(owned, site_service.tab_filter(tab)))
-                for tab in SiteTab
+                OwnerClock.capitalized(several): self._count_sites(db, and_(owned, site_service.tab_filter(tab)))
+                for tab, (_one, several) in self.TAB_WORDINGS.items()
                 if tab != SiteTab.ALL
             }
-        elif grouping in ("ville", "metier"):
+        else:
             column = SiteCareSite.city if grouping == "ville" else SiteCareSite.trade
             title = "Sites par ville" if grouping == "ville" else "Sites par métier"
             rows = db.execute(
@@ -518,88 +706,112 @@ class AssistantService:
                 (str(value) if grouping == "ville" else TradeCatalog.resolve(str(value)).label): int(count)
                 for value, count in rows
             }
-        else:
-            title = "Sites par type de souci"
-            counts = {
-                KIND_LABELS[kind]: self._count_sites(
-                    db, and_(owned, SiteCareSite.kinds_filter.like(f"%,{kind.value},%"))
-                )
-                for kind in self.COUNTED_KINDS
-            }
+        return self._chart_result(f"{Counts.plural(total, 'site contrôlé', 'sites contrôlés')}", total, title, counts)
+
+    def _chart_result(self, counted: str, total: int, title: str, counts: dict[str, int]) -> AssistantToolResult:
+        """
+        A split of some sites as the page draws it.
+
+        Args:
+            counted: The sites split, in words (« 48 sites à contacter »).
+            total: How many they are.
+            title: The title of the chart.
+            counts: How many sites each bar holds.
+
+        Returns:
+            The total and the bars, largest first.
+        """
         ranked: list[tuple[str, int]] = sorted(
             ((label, count) for label, count in counts.items() if count > 0), key=lambda item: (-item[1], item[0])
         )
         bars: list[AssistantBar] = [
             AssistantBar(label=label, value=count) for label, count in ranked[: self.BARS_SHOWN]
         ]
-        checked: str = f"{self._sites_label(total)} contrôlé{'s' if total > 1 else ''}"
         if not bars:
-            return AssistantToolResult(facts={"nombre": total}, sentence=f"{checked}, rien à répartir.")
+            return AssistantToolResult(facts={"nombre": total}, sentence=f"{counted}, rien à répartir.")
         return AssistantToolResult(
             facts={"nombre": total, "repartition": title, "barres": dict(ranked[:20])},
-            sentence=f"{checked}. En tête : {bars[0].label.lower()}, sur {self._sites_label(bars[0].value)}.",
+            sentence=(
+                f"{counted}. En tête : {bars[0].label.lower()}, sur {Counts.plural(bars[0].value, 'site', 'sites')}."
+            ),
             chart=AssistantChart(title=title, bars=bars),
         )
 
-    def _contacted(self, db: Session, user_id: int) -> AssistantToolResult:
+    def _contacted(self, db: Session, user_id: int, now: datetime) -> AssistantToolResult:
         """
-        Where the sites written to stand.
+        Where the emails that left stand.
 
         Args:
             db: Active database session.
             user_id: The owner.
+            now: The moment, naive UTC.
 
         Returns:
-            The counts, and the site to look at first: the last reply, else the last page opened.
+            The counts, and the lines of the businesses that answered then of those that opened the link.
         """
-        written: ColumnElement[bool] = and_(self._owned_sites_condition(user_id), SiteCareSite.written_at.is_not(None))
-        written_count: int = self._count_sites(db, written)
-        if written_count == 0:
-            return AssistantToolResult(facts={"sites_contactes": 0}, sentence="Vous n’avez encore écrit à aucun site.")
-        replied_sites: list[SiteCareSite] = list(
-            db.execute(
-                select(SiteCareSite)
-                .join(EmailLog, EmailLog.id == SiteCareSite.last_email_log_id)
-                .where(written, EmailLog.replied_at.is_not(None))
-                .order_by(EmailLog.replied_at.desc())
-            ).scalars()
-        )
-        opened: ColumnElement[bool] = and_(written, SiteCareSite.page_opened_at.is_not(None))
-        opened_sites: list[SiteCareSite] = list(
-            db.execute(
-                select(SiteCareSite).where(opened).order_by(SiteCareSite.page_opened_at.desc()).limit(self.CARDS_SHOWN)
-            ).scalars()
-        )
-        opened_count: int = self._count_sites(db, opened)
-        reply_count: int = len(replied_sites)
-        first: SiteCareSite | None = (replied_sites or opened_sites or [None])[0]
-        highlight: AssistantHighlight | None = None
-        if first is not None:
-            highlight = AssistantHighlight(
-                title=first.business_name,
-                badge="Réponse" if replied_sites else "Page ouverte",
-                meta=" · ".join(part for part in (first.host, first.city) if part),
-                text=None,
-                link_label="Ouvrir la fiche",
-                link_to=f"{self.SITE_PATH}/{first.id}",
+        contacted_sites: list[ContactedSite] = site_lists.contacted(db, user_id)
+        sent_sites: list[ContactedSite] = [each for each in contacted_sites if not each.is_scheduled]
+        scheduled_count: int = len(contacted_sites) - len(sent_sites)
+        if not sent_sites:
+            return AssistantToolResult(
+                facts={"sites_contactes": 0, "mails_programmes": scheduled_count},
+                sentence=(
+                    "Aucun mail parti pour l’instant, "
+                    f"{Counts.plural(scheduled_count, 'mail programmé', 'mails programmés')}."
+                    if scheduled_count
+                    else "Vous n’avez encore écrit à aucun site."
+                ),
             )
+        replied_sites: list[ContactedSite] = [each for each in sent_sites if SiteListViews.group_of(each) == "replied"]
+        opened_sites: list[ContactedSite] = [each for each in sent_sites if SiteListViews.group_of(each) == "opened"]
+        bounced_count: int = sum(1 for each in sent_sites if SiteListViews.group_of(each) == "bounced")
+        noticed_sites: list[ContactedSite] = [*replied_sites, *opened_sites]
         return AssistantToolResult(
             facts={
-                "sites_contactes": written_count,
-                "reponses": [site.business_name for site in replied_sites[: self.CARDS_SHOWN]],
-                "nombre_de_reponses": reply_count,
-                "pages_ouvertes": [
-                    {"entreprise": site.business_name, "ouvertures": site.page_open_count} for site in opened_sites
-                ],
-                "nombre_de_pages_ouvertes": opened_count,
+                "sites_contactes": len(sent_sites),
+                "reponses": [each.site.business_name for each in replied_sites[: self.CARDS_SHOWN]],
+                "nombre_de_reponses": len(replied_sites),
+                "liens_ouverts": [each.site.business_name for each in opened_sites[: self.CARDS_SHOWN]],
+                "nombre_de_liens_ouverts": len(opened_sites),
+                "adresses_en_erreur": bounced_count,
+                "mails_programmes": scheduled_count,
             },
-            sentence=(
-                f"{self._sites_label(written_count)} contacté{'s' if written_count > 1 else ''} : "
-                f"{reply_count} réponse{'s' if reply_count > 1 else ''}, "
-                f"{opened_count} page{'s' if opened_count > 1 else ''} ouverte{'s' if opened_count > 1 else ''}."
-            ),
-            highlight=highlight,
+            sentence=self._contacted_sentence(len(replied_sites), len(opened_sites), len(sent_sites)),
+            rows=[
+                AssistantRow(
+                    title=each.site.business_name,
+                    fact=site_list_views.contacted_sentence(each, now),
+                    to=f"{self.CONTACTED_PATH}/{each.site.id}",
+                )
+                for each in noticed_sites[: self.CONTACTED_ROWS_SHOWN]
+            ],
+            rest_label=Counts.others(len(noticed_sites) - self.CONTACTED_ROWS_SHOWN),
         )
+
+    @staticmethod
+    def _contacted_sentence(reply_count: int, opened_count: int, sent_count: int) -> str:
+        """
+        Where the emails stand, in one or two sentences.
+
+        Args:
+            reply_count: How many businesses answered.
+            opened_count: How many opened the link without answering.
+            sent_count: How many first emails left.
+
+        Returns:
+            « 4 prospects ont ouvert le lien, sur 24 mails partis. Aucune réponse pour l’instant. »
+        """
+        sent: str = f"sur {Counts.plural(sent_count, 'mail parti', 'mails partis')}"
+        replied: str = Counts.plural(reply_count, "prospect a répondu", "prospects ont répondu")
+        if reply_count and opened_count:
+            opened_after_replies: str = Counts.plural(opened_count, "a ouvert le lien", "ont ouvert le lien")
+            return f"{replied} et {opened_after_replies}, {sent}."
+        if reply_count:
+            return f"{replied}, {sent}."
+        if opened_count:
+            opened: str = Counts.plural(opened_count, "prospect a ouvert le lien", "prospects ont ouvert le lien")
+            return f"{opened}, {sent}. Aucune réponse pour l’instant."
+        return f"Ni réponse ni lien ouvert pour l’instant, {sent}."
 
     def _detail(self, db: Session, user_id: int, arguments: AssistantToolArguments) -> AssistantToolResult:
         """
@@ -611,18 +823,17 @@ class AssistantService:
             arguments: Words of its business name or of its address.
 
         Returns:
-            What is to fix, to watch and fine, its offer and its messages, with its line and the link to its sheet.
+            What is to fix, to watch and fine, its offer and its messages, with the line that opens its sheet.
         """
         text: str | None = AssistantArgumentReader.words(arguments, "text", longest=self.TEXT_MAXIMUM_LENGTH)
         if text is None:
             return AssistantToolResult(facts={"trouve": False}, sentence="Dites-moi de quel site vous parlez.")
-        listing: SiteListing = self._listing(db, user_id, SiteTab.ALL, None, text)
+        listing: SiteListing = self._listing(db, user_id, SiteTab.ALL, ContactIssue.ALL, text)
         if not listing.sites:
             return AssistantToolResult(facts={"trouve": False}, sentence=f"Aucun site ne correspond à « {text} ».")
         settings: OwnerSettings = owner_settings_service.get(db, user_id)
         site: SiteCareSite = listing.sites[0]
         detail: SiteDetail = site_views.detail(db, site, settings)
-        listing.sites = [site]
         return AssistantToolResult(
             facts={
                 "trouve": True,
@@ -644,15 +855,8 @@ class AssistantService:
                 "client_en_suivi": detail.care_plan is not None,
             },
             sentence=f"{detail.business_name} ({detail.domain}) : {detail.lead.sentence}",
-            cards=site_views.list_response(db, listing, settings).sites,
-            highlight=AssistantHighlight(
-                title=detail.business_name,
-                badge=detail.state.label,
-                meta=" · ".join(part for part in (detail.domain, detail.city) if part),
-                text=None,
-                link_label="Ouvrir la fiche",
-                link_to=f"{self.SITE_PATH}/{site.id}",
-            ),
+            cards=site_views.list_items(db, [site], settings),
+            rows=self._site_rows([site], settings),
         )
 
     def _watch(self, db: Session, user_id: int, now: datetime) -> AssistantToolResult:
@@ -742,6 +946,83 @@ class AssistantService:
             ),
         )
 
+    def _issue_of(self, arguments: AssistantToolArguments) -> ContactIssue:
+        """The kind of issue a tool was asked for, every issue when it names none."""
+        return ContactIssue(
+            AssistantArgumentReader.choice(
+                arguments,
+                "kind",
+                [issue.value for issue in self.SEARCHED_ISSUES],
+                default=ContactIssue.ALL.value,
+            )
+        )
+
+    def _period_start(self, period: str, now: datetime) -> datetime | None:
+        """The instant a period asked for begins at (naive UTC), None when none is asked for."""
+        if period == self.NIGHT_PERIOD:
+            return NightHours.latest_opening(now)
+        return OwnerClock.a_week_ago(now) if period == self.WEEK_PERIOD else None
+
+    def _counted_sites(self, count: int, issue: ContactIssue) -> str:
+        """Some sites in words: « Aucun site piraté », « 1 site », « 48 sites pas à jour »."""
+        one, several = self.ISSUE_NOUNS.get(issue, self.PLAIN_NOUNS)
+        return f"Aucun {one}" if count == 0 else Counts.plural(count, one, several)
+
+    def _narrowed_by(self, issue: ContactIssue, text: str | None) -> str:
+        """What follows the count when the sites are narrowed to one precise kind of issue or to some words."""
+        narrowed: str = ""
+        if issue != ContactIssue.ALL and issue not in self.ISSUE_NOUNS:
+            narrowed += f" avec le souci « {KIND_LABELS[IssueKind(issue.value)]} »"
+        if text is not None:
+            narrowed += f" pour « {text} »"
+        return narrowed
+
+    def _site_rows(self, sites: list[SiteCareSite], settings: OwnerSettings) -> list[AssistantRow]:
+        """The lines of some sites: the business, what was seen on its site, and the sheet a touch opens."""
+        return [
+            AssistantRow(
+                title=site.business_name,
+                fact=site_list_views.fact_of(site, settings),
+                to=f"{self.CONTACTED_PATH if site.written_at is not None else self.SITE_PATH}/{site.id}",
+            )
+            for site in sites
+        ]
+
+    def _writing_action(self, label: str | None, sites: list[SiteCareSite]) -> AssistantAction | None:
+        """The button that opens the emails of some sites written in a row, None when there is none to write."""
+        if label is None or not sites:
+            return None
+        return AssistantAction(label=label, to=f"{self.WRITING_PATH}?sites={','.join(str(site.id) for site in sites)}")
+
+    @staticmethod
+    def _issue_in(
+        words: str, issue_words_in_questions: tuple[tuple[ContactIssue, tuple[str, ...]], ...]
+    ) -> ContactIssue | None:
+        """The first kind of issue a question speaks of, None when it names none."""
+        return next(
+            (issue for issue, issue_words in issue_words_in_questions if any(word in words for word in issue_words)),
+            None,
+        )
+
+    @staticmethod
+    def _card_facts(cards: list[SiteListItem]) -> list[dict[str, object]]:
+        """What the language model reads of the sites shown."""
+        return [
+            {
+                "id": card.id,
+                "entreprise": card.business_name,
+                "metier": card.trade_label,
+                "ville": card.city,
+                "site": card.domain,
+                "souci_principal": card.lead.kind_label,
+                "constat": card.lead.sentence,
+                "aussi": card.also,
+                "prix_a_proposer": card.price_label,
+                "etat": card.state.label,
+            }
+            for card in cards
+        ]
+
     @staticmethod
     def _owned_sites_condition(user_id: int) -> ColumnElement[bool]:
         """The owner's sites still in his list."""
@@ -751,11 +1032,6 @@ class AssistantService:
     def _count_sites(db: Session, condition: ColumnElement[bool]) -> int:
         """How many sites match a condition."""
         return int(db.execute(select(func.count()).select_from(SiteCareSite).where(condition)).scalar() or 0)
-
-    @staticmethod
-    def _sites_label(count: int) -> str:
-        """A count of sites in words (« 1 site », « 12 sites »)."""
-        return f"{count} site{'s' if count > 1 else ''}"
 
 
 assistant_service: AssistantService = AssistantService()

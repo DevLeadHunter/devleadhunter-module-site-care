@@ -286,6 +286,31 @@ KIND_WORDS: dict[IssueKind, str] = {
     IssueKind.GOOGLE: "présentation dans Google",
 }
 
+
+class ContactIssue(StrEnum):
+    """What « À contacter » can be narrowed to: every issue, the two the owner works on, or one kind of issue."""
+
+    ALL = "all"
+    HACK = "hack"
+    OUTDATED = "outdated"
+    RISK = "risk"
+    LATE = "late"
+    SECURITY = "security"
+    MAIL = "mail"
+    MOBILE = "mobile"
+    CONTACT = "contact"
+    DATED = "dated"
+    GOOGLE = "google"
+
+
+MAIN_CONTACT_ISSUE_LABELS: dict[ContactIssue, str] = {
+    ContactIssue.ALL: "Tous les soucis",
+    ContactIssue.HACK: "Sites piratés",
+    ContactIssue.OUTDATED: "Sites pas à jour",
+}
+PRECISE_CONTACT_ISSUES_LABEL: str = "Plus précis"
+OUTDATED_ISSUE_KINDS: tuple[IssueKind, ...] = (IssueKind.RISK, IssueKind.LATE)
+
 # The point that leads a sheet and its message: the most pressing fix first, then the most pressing watch.
 FIX_LEAD_ORDER: tuple[PointKey, ...] = (
     PointKey.HACKED,

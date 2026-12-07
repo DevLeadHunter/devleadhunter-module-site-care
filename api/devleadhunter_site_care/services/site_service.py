@@ -66,7 +66,8 @@ class SiteListing:
         to_fix_count: Those that deserve a message.
         written_count: Those already written to.
         hacked_to_write_count: The sites to write to that were hacked.
-        tab_counts: How many sites each tab holds.
+        to_write_count: Every site to write to, whatever the filters.
+        tab_counts: How many sites each tab holds, with the filters asked for.
         trades: The trade keys present, for the filter.
         matching_count: How many sites the tab and the filters match.
         sites: The page's sites.
@@ -77,6 +78,7 @@ class SiteListing:
     to_fix_count: int = 0
     written_count: int = 0
     hacked_to_write_count: int = 0
+    to_write_count: int = 0
     tab_counts: dict[SiteTab, int] = field(default_factory=dict)
     trades: list[str] = field(default_factory=list)
     matching_count: int = 0
@@ -98,6 +100,7 @@ class SiteService:
         limit: int,
         offset: int,
         site_ids: list[int] | None = None,
+        condition: ColumnElement[bool] | None = None,
     ) -> SiteListing:
         """
         A page of the owner's sites.
@@ -112,6 +115,7 @@ class SiteService:
             limit: How many sites at most.
             offset: How many to skip.
             site_ids: The only sites to keep (those a date of the watch concerns), None for every site.
+            condition: One more filter the sites must pass, None for none.
 
         Returns:
             The counts of the whole list and the page asked for, the most pressing sites first.
@@ -130,23 +134,27 @@ class SiteService:
                     SiteCareSite.kinds_filter.like(f"%,{IssueKind.HACK.value},%"),
                 ),
             ),
-            tab_counts={each: self._count(db, and_(owned, self.tab_filter(each))) for each in SiteTab},
+            to_write_count=self._count(db, and_(owned, self.tab_filter(SiteTab.TO_WRITE))),
             trades=sorted(
                 trade_key
                 for trade_key in db.execute(select(SiteCareSite.trade).where(owned).distinct()).scalars()
                 if trade_key
             ),
         )
-        matching: ColumnElement[bool] = and_(owned, self.tab_filter(tab))
+        filtered: ColumnElement[bool] = owned
         if trade:
-            matching = and_(matching, SiteCareSite.trade == trade)
+            filtered = and_(filtered, SiteCareSite.trade == trade)
         if kind:
-            matching = and_(matching, SiteCareSite.kinds_filter.like(f"%,{kind},%"))
+            filtered = and_(filtered, SiteCareSite.kinds_filter.like(f"%,{kind},%"))
         if text and text.strip():
-            matching = and_(matching, SiteCareSite.search_text.like(f"%{self.folded(text)}%"))
+            filtered = and_(filtered, self.text_filter(text))
         if site_ids is not None:
-            matching = and_(matching, SiteCareSite.id.in_(site_ids))
-        listing.matching_count = self._count(db, matching)
+            filtered = and_(filtered, SiteCareSite.id.in_(site_ids))
+        if condition is not None:
+            filtered = and_(filtered, condition)
+        listing.tab_counts = {each: self._count(db, and_(filtered, self.tab_filter(each))) for each in SiteTab}
+        matching: ColumnElement[bool] = and_(filtered, self.tab_filter(tab))
+        listing.matching_count = listing.tab_counts[tab]
         listing.sites = list(
             db.execute(
                 select(SiteCareSite)
@@ -202,6 +210,19 @@ class SiteService:
         if tab == SiteTab.TO_WRITE:
             return and_(deserves_message, SiteCareSite.email.is_not(None))
         return and_(deserves_message, SiteCareSite.email.is_(None))
+
+    @classmethod
+    def text_filter(cls, text: str) -> ColumnElement[bool]:
+        """
+        The sites whose name, city or address holds some words, as a query filter.
+
+        Args:
+            text: The words typed.
+
+        Returns:
+            The filter, on the form the list's search compares.
+        """
+        return SiteCareSite.search_text.like(f"%{cls.folded(text)}%")
 
     @staticmethod
     def summary_of(site: SiteCareSite, rules: WritingRules) -> SiteSummary:
@@ -287,12 +308,15 @@ class SiteService:
         previous_states: dict[str, str] = {point["key"]: point["state"] for point in site.points or []}
         was_reached_before: bool = bool(site.points) and site.status != SiteStatus.UNREACHABLE.value
         is_first_check: bool = not site.points
+        was_worth_a_message: bool = not is_first_check and site.status == SiteStatus.TO_WRITE.value
         site.points = [point.to_json() for point in check.points]
         site.reading = reading.to_json()
         site.checked_at = reading.read_at
         self._store_summary(site, check.summary)
-        self.store_found_email(site, BusinessEmail.among(reading.emails, site.host, reading.host_on_another_domain))
-        self._note_changes(
+        has_taken_an_address: bool = self.store_found_email(
+            site, BusinessEmail.among(reading.emails, site.host, reading.host_on_another_domain)
+        )
+        was_found_hacked: bool = self._note_changes(
             db,
             site,
             check.points,
@@ -300,6 +324,9 @@ class SiteService:
             is_first_check=is_first_check,
             stopped_answering=not reading.was_reached and (is_first_check or was_reached_before),
         )
+        is_newly_worth_a_message: bool = site.status == SiteStatus.TO_WRITE.value and not was_worth_a_message
+        if is_first_check or was_found_hacked or is_newly_worth_a_message or has_taken_an_address:
+            site.found_at = reading.read_at
 
     @staticmethod
     def google_listing_phone_of(phone: str | None, candidate_id: int | None) -> str | None:
@@ -371,6 +398,8 @@ class SiteService:
             found_email: str | None = await SiteEmailFinder(reader).find(website)
         db.refresh(site)
         has_found_one: bool = self.store_found_email(site, found_email)
+        if has_found_one:
+            site.found_at = naive_utc_now()
         db.commit()
         return has_found_one
 
@@ -406,6 +435,8 @@ class SiteService:
         cleaned: str = email.strip().lower()
         if cleaned and not HomePageFacts.is_email_address(cleaned):
             raise SiteCareError("Cette adresse e-mail n’est pas valide.")
+        if cleaned and site.email is None:
+            site.found_at = naive_utc_now()
         site.email, site.email_source = (cleaned, "manual") if cleaned else (None, None)
         db.commit()
 
@@ -473,18 +504,22 @@ class SiteService:
         *,
         is_first_check: bool,
         stopped_answering: bool,
-    ) -> None:
+    ) -> bool:
         """
         Record what a check found that the previous one had not: a hack, a site gone, a point that got worse.
 
         A point the previous check could not read (the site did not answer that day, or hides the fact) is not said
         to have got worse: nothing tells it was fine before. A hack is recorded all the same, once per site.
+
+        Returns:
+            True when the check recorded the site as hacked.
         """
         if site.id is None:
             db.flush()
         if stopped_answering:
             db.add(SiteCareWatchEvent(user_id=site.user_id, site_id=site.id, kind=WatchEventKind.UNREACHABLE.value))
-            return
+            return False
+        was_found_hacked: bool = False
         for point in points:
             previous_state: str | None = previous_states.get(point.key.value)
             if point.state != PointState.FIX or previous_state == PointState.FIX.value:
@@ -493,6 +528,7 @@ class SiteService:
             if point.key == PointKey.HACKED:
                 if not (is_previous_state_unknown and SiteService._has_earlier_hacked_event(db, site.id)):
                     db.add(SiteCareWatchEvent(user_id=site.user_id, site_id=site.id, kind=WatchEventKind.HACKED.value))
+                    was_found_hacked = True
             elif not is_first_check and not is_previous_state_unknown:
                 db.add(
                     SiteCareWatchEvent(
@@ -502,6 +538,7 @@ class SiteService:
                         point_key=point.key.value,
                     )
                 )
+        return was_found_hacked
 
     @staticmethod
     def _has_earlier_hacked_event(db: Session, site_id: int) -> bool:

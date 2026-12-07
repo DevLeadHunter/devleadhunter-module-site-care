@@ -7,35 +7,56 @@ from datetime import datetime
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from core.clock import naive_utc_now
 from enums.email_status import EmailStatus
 from models.email_log import EmailLog
 from models.prospect_db import ProspectDB
+from models.scheduled_email import ScheduledEmail
+from schemas.notification import NotificationScreenshotOut, NotificationScreenshotsOut
+from services.case_screenshots_service import case_screenshots_service
+from services.conversation_service import html_to_text
 from services.prospect_search.trade_catalog import TradeCatalog
+from services.scheduled_email_service import scheduled_email_service
 
-from devleadhunter_site_care.catalog import KIND_LABELS, KIND_TONES, IssueKind, SiteStatus, SiteTab
+from devleadhunter_site_care import MODULE_KEY
+from devleadhunter_site_care.catalog import (
+    CORRECTION_BY_KEY,
+    KIND_LABELS,
+    KIND_TONES,
+    IssueKind,
+    PointKey,
+    SiteStatus,
+    SiteTab,
+)
 from devleadhunter_site_care.models.care_plan import SiteCarePlan
 from devleadhunter_site_care.models.sent_message import SiteCareSentMessage
 from devleadhunter_site_care.models.site import SiteCareSite
 from devleadhunter_site_care.schemas.site import (
     CarePlanBrief,
+    ContactStage,
     EvidenceView,
     MessageView,
     OfferLineView,
     SentMessageView,
+    SheetMail,
     SiteCounts,
     SiteDetail,
     SiteLead,
     SiteListItem,
     SiteListResponse,
     SitePointView,
+    SiteProof,
     SiteState,
+    TimelineStep,
     TradeOption,
 )
 from devleadhunter_site_care.services.address_doubt_wording import AddressDoubtWording
 from devleadhunter_site_care.services.care_plan_service import care_plan_service
+from devleadhunter_site_care.services.owner_clock import OwnerClock
 from devleadhunter_site_care.services.owner_settings_service import OwnerSettings
-from devleadhunter_site_care.services.send_service import FIRST_MESSAGE, send_service
+from devleadhunter_site_care.services.send_service import FIRST_MESSAGE, FOLLOW_UP, MONTHLY_REPORT, send_service
 from devleadhunter_site_care.services.site_evidence import SiteEvidence
+from devleadhunter_site_care.services.site_lists import ContactedSite, site_lists
 from devleadhunter_site_care.services.site_message import Money, OutgoingMessage, SheetLines, SiteMessageWriter
 from devleadhunter_site_care.services.site_points import SitePoint
 from devleadhunter_site_care.services.site_service import SiteListing, site_service
@@ -63,6 +84,14 @@ _EMAIL_SOURCE_LABELS: dict[str, str] = {
     "listing": "Trouvée dans la fiche de l’entreprise",
     "site": "Trouvée sur son site",
     "manual": "Saisie à la main",
+}
+_NAMES_KEEPING_THEIR_CAPITAL: frozenset[str] = frozenset(
+    {"Google", "Facebook", "Internet", "Joomla", "Drupal", "Wix", "Shopify", "Magento", "Apache", "Nginx"}
+)
+_SENT_KIND_LABELS: dict[str, str] = {
+    FIRST_MESSAGE: "Premier message",
+    FOLLOW_UP: "Relance",
+    MONTHLY_REPORT: "Rapport du mois",
 }
 _EMAIL_STATUS_LABELS: dict[str, str] = {
     EmailStatus.PENDING.value: "En cours d’envoi",
@@ -98,8 +127,6 @@ class SiteViews:
         Returns:
             The response of ``GET /site-care/sites``.
         """
-        replied_site_ids, blocked_site_ids = self._contact_marks(db, listing.sites)
-        cared_site_ids: set[int] = care_plan_service.active_site_ids(db, [site.id for site in listing.sites])
         return SiteListResponse(
             counts=SiteCounts(
                 total=listing.total_count,
@@ -113,18 +140,34 @@ class SiteViews:
             tab_counts={tab.value: count for tab, count in listing.tab_counts.items()},
             trades=[TradeOption(key=key, label=TradeCatalog.resolve(key).label) for key in listing.trades],
             matching_count=listing.matching_count,
-            sites=[
-                self._list_item(
-                    site,
-                    site_service.summary_of(site, settings.writing_rules),
-                    settings,
-                    has_replied=site.id in replied_site_ids,
-                    is_blocked=site.id in blocked_site_ids,
-                    is_under_care=site.id in cared_site_ids,
-                )
-                for site in listing.sites
-            ],
+            sites=self.list_items(db, listing.sites, settings),
         )
+
+    def list_items(self, db: Session, sites: list[SiteCareSite], settings: OwnerSettings) -> list[SiteListItem]:
+        """
+        The lines of some sites, in their order.
+
+        Args:
+            db: Active database session.
+            sites: The sites.
+            settings: The owner's settings.
+
+        Returns:
+            One line per site, with where the owner stands with it.
+        """
+        replied_site_ids, blocked_site_ids = self._contact_marks(db, sites)
+        cared_site_ids: set[int] = care_plan_service.active_site_ids(db, [site.id for site in sites])
+        return [
+            self._list_item(
+                site,
+                site_service.summary_of(site, settings.writing_rules),
+                settings,
+                has_replied=site.id in replied_site_ids,
+                is_blocked=site.id in blocked_site_ids,
+                is_under_care=site.id in cared_site_ids,
+            )
+            for site in sites
+        ]
 
     def detail(self, db: Session, site: SiteCareSite, settings: OwnerSettings) -> SiteDetail:
         """
@@ -153,6 +196,9 @@ class SiteViews:
         message: OutgoingMessage | None = writer.first_message(with_page_link=False)
         with_link: OutgoingMessage | None = writer.first_message(with_page_link=True)
         refusal: str | None = send_service.first_message_refusal(db, site, settings)
+        contacted: ContactedSite = site_lists.contacted_site(db, site)
+        stage: ContactStage = self._stage(site, contacted)
+        now: datetime = naive_utc_now()
         return SiteDetail(
             **item.model_dump(),
             email_source_label=_EMAIL_SOURCE_LABELS.get(site.email_source or "") if site.email else None,
@@ -193,7 +239,215 @@ class SiteViews:
                 if plan is not None
                 else None
             ),
+            place_label=" · ".join(part for part in (item.trade_label, site.city) if part),
+            title=self.heading_of(summary.lead, site),
+            offer_label=(
+                CORRECTION_BY_KEY[summary.correction_of(summary.lead)].label if summary.lead is not None else None
+            ),
+            stage=stage,
+            timeline=self._timeline(contacted, now) if stage in ("scheduled", "contacted") else [],
+            mails=self._mails(db, site, contacted) if stage in ("scheduled", "contacted") else [],
+            can_follow_up=stage == "contacted" and send_service.follow_up_refusal(db, site) is None,
+            scheduled_follow_up_label=(
+                scheduled_email_service.send_time_label(contacted.planned_follow_up.scheduled_at)
+                if contacted.planned_follow_up is not None
+                else None
+            ),
         )
+
+    async def proof(self, db: Session, site: SiteCareSite, settings: OwnerSettings) -> SiteProof:
+        """
+        The photograph that proves what was seen on a hacked site, taken when the site has none yet.
+
+        Args:
+            db: Active database session.
+            site: The site.
+            settings: The owner's settings.
+
+        Returns:
+            The response of ``GET /site-care/sites/{id}/proof``; ``none`` for a site that was not hacked.
+        """
+        lead: SitePoint | None = site_service.summary_of(site, settings.writing_rules).lead
+        if lead is None or lead.key != PointKey.HACKED:
+            return SiteProof(status="none")
+        screenshots: NotificationScreenshotsOut = await case_screenshots_service.page_screenshots(
+            db,
+            user_id=site.user_id,
+            module_key=MODULE_KEY,
+            case_key=SiteEvidence.case_key(site),
+            website_url=site.website,
+            problem_view=SiteEvidence.problem_view_of(lead),
+        )
+        if screenshots.status == "failed":
+            return SiteProof(status="failed")
+        if screenshots.status != "ready":
+            return SiteProof(status="pending")
+        photograph: NotificationScreenshotOut | None = self._proof_photograph(screenshots.items)
+        if photograph is None:
+            return SiteProof(status="failed")
+        caption: str | None = None
+        if screenshots.taken_at is not None:
+            caption = f"Photo prise {OwnerClock.past_moment(screenshots.taken_at, naive_utc_now())}"
+        return SiteProof(
+            status="ready", title=photograph.label, url=photograph.url, full_url=photograph.full_url, caption=caption
+        )
+
+    @staticmethod
+    def _proof_photograph(photographs: list[NotificationScreenshotOut]) -> NotificationScreenshotOut | None:
+        """The photograph of the problem, else the one of the page on a computer; None when there is neither."""
+        for preferred_view in ("problem", "desktop"):
+            for photograph in photographs:
+                if photograph.view == preferred_view:
+                    return photograph
+        return None
+
+    @staticmethod
+    def heading_of(lead: SitePoint | None, site: SiteCareSite) -> str:
+        """
+        What was seen on a site, as one line: the heading of its sheet and the fact of its line in a list.
+
+        Args:
+            lead: The site's most pressing point, None when it has none.
+            site: The site.
+
+        Returns:
+            « Liens cachés vers des sites de casino », « PHP 7.4, plus de correctif de sécurité depuis 2022 »; the
+            site's address when nothing was seen.
+        """
+        if lead is None or not lead.sentence:
+            return site.host
+        if not lead.tech or lead.sentence.startswith(lead.tech):
+            return lead.sentence
+        first_word: str = lead.sentence.split(" ", 1)[0]
+        is_plain_word: bool = first_word[:1].isupper() and first_word[1:] == first_word[1:].lower()
+        sentence: str = (
+            lead.sentence[:1].lower() + lead.sentence[1:]
+            if is_plain_word and first_word not in _NAMES_KEEPING_THEIR_CAPITAL
+            else lead.sentence
+        )
+        return f"{lead.tech}, {sentence}"
+
+    @staticmethod
+    def _stage(site: SiteCareSite, contacted: ContactedSite) -> ContactStage:
+        """Where a site stands: to write to, its first email waiting for its time, written to, or none of these."""
+        if site.written_at is not None:
+            return "contacted"
+        if contacted.planned_first_message is not None:
+            return "scheduled"
+        return "to_contact" if site_service.tab_of(site) == SiteTab.TO_WRITE else "other"
+
+    @staticmethod
+    def _when(moment: datetime, now: datetime) -> str:
+        """« Samedi à 9 h »: when a step of the timeline happened."""
+        return OwnerClock.capitalized(OwnerClock.past_moment(moment, now))
+
+    def _timeline(self, contacted: ContactedSite, now: datetime) -> list[TimelineStep]:
+        """What became of the emails of a site, the oldest step first."""
+        site: SiteCareSite = contacted.site
+        if site.written_at is None:
+            planned: ScheduledEmail | None = contacted.planned_first_message
+            if planned is None:
+                return []
+            return [
+                TimelineStep(
+                    label="Mail programmé",
+                    when_label=OwnerClock.capitalized(scheduled_email_service.send_time_label(planned.scheduled_at)),
+                    state="waiting",
+                )
+            ]
+        first_log: EmailLog | None = contacted.first_log
+        if first_log is not None and self._has_bounced(first_log):
+            return [
+                TimelineStep(label="Mail envoyé", when_label=self._when(site.written_at, now), state="done"),
+                TimelineStep(label="Adresse en erreur", state="bad"),
+            ]
+        steps: list[TimelineStep] = []
+        if first_log is not None and first_log.delivered_at is not None:
+            steps.append(
+                TimelineStep(label="Mail reçu", when_label=self._when(first_log.delivered_at, now), state="done")
+            )
+        else:
+            steps.append(TimelineStep(label="Mail envoyé", when_label=self._when(site.written_at, now), state="done"))
+        opened_at: datetime | None = contacted.link_opened_at
+        if opened_at is not None:
+            steps.append(TimelineStep(label="Lien ouvert", when_label=self._when(opened_at, now), state="done"))
+        else:
+            steps.append(TimelineStep(label="Pas encore ouvert", state="waiting"))
+        follow_up_log: EmailLog | None = contacted.follow_up_log
+        if follow_up_log is not None:
+            steps.append(
+                TimelineStep(
+                    label="Relance envoyée",
+                    when_label=self._when(follow_up_log.sent_at or follow_up_log.created_at, now),
+                    state="done",
+                )
+            )
+            if self._has_bounced(follow_up_log):
+                steps.append(TimelineStep(label="Adresse en erreur", state="bad"))
+                return steps
+        elif contacted.planned_follow_up is not None:
+            steps.append(
+                TimelineStep(
+                    label="Relance programmée",
+                    when_label=OwnerClock.capitalized(
+                        scheduled_email_service.send_time_label(contacted.planned_follow_up.scheduled_at)
+                    ),
+                    state="waiting",
+                )
+            )
+        if contacted.replied_at is not None:
+            steps.append(
+                TimelineStep(label="A répondu", when_label=self._when(contacted.replied_at, now), state="done")
+            )
+        elif opened_at is not None or follow_up_log is not None:
+            steps.append(TimelineStep(label="Pas encore de réponse", state="waiting"))
+        return steps
+
+    @staticmethod
+    def _has_bounced(log: EmailLog) -> bool:
+        """Whether an address refused an email."""
+        return log.bounced_at is not None or log.status == EmailStatus.BOUNCED.value
+
+    @staticmethod
+    def _mails(db: Session, site: SiteCareSite, contacted: ContactedSite) -> list[SheetMail]:
+        """The emails of a site as they left or as they wait for their time: the first one, then its follow-up."""
+        recipient: str = site.email or ""
+        mails: list[SheetMail] = []
+        sent_by_kind: dict[str, SiteCareSentMessage] = {
+            sent.kind: sent
+            for sent in db.execute(
+                select(SiteCareSentMessage)
+                .where(SiteCareSentMessage.site_id == site.id, SiteCareSentMessage.kind.in_((FIRST_MESSAGE, FOLLOW_UP)))
+                .order_by(SiteCareSentMessage.sent_at)
+            ).scalars()
+        }
+        for kind, label, log, planned in (
+            (FIRST_MESSAGE, None, contacted.first_log, contacted.planned_first_message),
+            (FOLLOW_UP, "Relance", contacted.follow_up_log, contacted.planned_follow_up),
+        ):
+            sent: SiteCareSentMessage | None = sent_by_kind.get(kind)
+            if sent is not None:
+                body: str = sent.body_text or (html_to_text(log.body_html) if log is not None else "")
+                mails.append(
+                    SheetMail(
+                        kind=kind,
+                        label=label,
+                        recipient_email=log.recipient_email if log is not None else recipient,
+                        subject=sent.subject,
+                        body=body,
+                    )
+                )
+            elif planned is not None:
+                mails.append(
+                    SheetMail(
+                        kind=kind,
+                        label=label,
+                        recipient_email=planned.recipient_email,
+                        subject=planned.subject or "",
+                        body=planned.body_text or "",
+                    )
+                )
+        return mails
 
     def states_of(self, db: Session, sites: list[SiteCareSite]) -> dict[int, SiteState]:
         """
@@ -234,7 +488,7 @@ class SiteViews:
             if listing.total_count > 1
             else "1 site regardé de l’extérieur."
         )
-        to_write_count: int = listing.tab_counts.get(SiteTab.TO_WRITE, 0)
+        to_write_count: int = listing.to_write_count
         if to_write_count == 0:
             return f"{looked_at} Aucun n’attend de message pour le moment."
         to_write: str = f"{to_write_count} méritent un message" if to_write_count > 1 else "1 mérite un message"
@@ -247,7 +501,7 @@ class SiteViews:
     @staticmethod
     def _writing_queue_label(listing: SiteListing) -> str | None:
         """The label of the button that opens the sites to write one by one: « Traiter les 11 sites », None when none waits."""
-        to_write_count: int = listing.tab_counts.get(SiteTab.TO_WRITE, 0)
+        to_write_count: int = listing.to_write_count
         if to_write_count == 0:
             return None
         return f"Traiter les {to_write_count} sites" if to_write_count > 1 else "Traiter le site à écrire"
@@ -376,21 +630,14 @@ class SiteViews:
         Which sites answered, and which the core forbids writing to, read in two queries for a whole page.
 
         Returns:
-            The ids of the sites whose last message got a reply, and of those whose prospect asked not to be contacted.
+            The ids of the sites one of whose messages got a reply, and of those whose prospect asked not to be
+            contacted.
         """
-        log_ids: dict[int, int] = {
-            site.last_email_log_id: site.id for site in sites if site.last_email_log_id is not None
-        }
         prospect_ids: dict[int, int] = {site.prospect_id: site.id for site in sites if site.prospect_id is not None}
-        replied: set[int] = set()
+        replied: set[int] = send_service.replied_site_ids(
+            db, [site.id for site in sites if site.written_at is not None]
+        )
         blocked: set[int] = set()
-        if log_ids:
-            replied = {
-                log_ids[log_id]
-                for log_id in db.execute(
-                    select(EmailLog.id).where(EmailLog.id.in_(list(log_ids)), EmailLog.replied_at.is_not(None))
-                ).scalars()
-            }
         if prospect_ids:
             blocked = {
                 prospect_ids[prospect_id]
@@ -414,7 +661,7 @@ class SiteViews:
         return [
             SentMessageView(
                 kind=sent.kind,
-                kind_label="Premier message" if sent.kind == FIRST_MESSAGE else "Rapport du mois",
+                kind_label=_SENT_KIND_LABELS.get(sent.kind, "Message"),
                 subject=sent.subject,
                 sent_at=sent.sent_at,
                 status_label=_EMAIL_STATUS_LABELS.get(status or "", "Envoyé"),

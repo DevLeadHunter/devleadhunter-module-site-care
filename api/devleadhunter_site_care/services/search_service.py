@@ -284,7 +284,7 @@ class SearchService:
                 with SessionLocal() as db:
                     self._store_batch(db, search_id, checked_sites)
         except OpenMapUnavailableError as exc:
-            self._fail(search_id, exc, note=f"{exc} Les sites déjà gardés sont dans la liste : relancez plus tard.")
+            self._fail(search_id, exc, note=SearchWording.SOURCE_UNAVAILABLE_NOTE)
         except Exception as exc:
             self._fail(search_id, exc)
         return True

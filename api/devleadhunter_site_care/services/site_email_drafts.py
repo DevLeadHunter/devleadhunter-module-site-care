@@ -1,5 +1,5 @@
 """
-A site's first email written by the core's writer, sent to the page as it grows, so the owner reads it being written.
+A site's email written by the core's writer, sent to the page as it grows, so the owner reads it being written.
 
 The brief is built before the stream starts, and the stream holds no database connection while Claude writes. The
 email written is kept on its site until it leaves, so the sheet shows it again as the owner left it.
@@ -52,6 +52,7 @@ class SiteEmailDrafts:
         *,
         site_id: int,
         kept_draft: dict[str, Any] | None = None,
+        forced_subject: str | None = None,
     ) -> AsyncIterator[SiteEmailDraftEvent]:
         """
         The steps of the writing: who the email goes to, the email as it grows, then the email checked and kept.
@@ -61,6 +62,8 @@ class SiteEmailDrafts:
             signature_name: The owner's default signature, None when he has none.
             site_id: The site, on which the email written is kept until it leaves.
             kept_draft: The email kept for the site, handed back at once instead of a new one; None to write one.
+            forced_subject: The subject the email must carry whatever was written (a follow-up answers the first
+                email's), None to keep the writer's.
 
         Returns:
             The steps, the last one being the email or the failure; leaving early stops the writing.
@@ -83,6 +86,8 @@ class SiteEmailDrafts:
         try:
             while True:
                 step: SiteEmailDraftEvent = await steps.get()
+                if forced_subject is not None and isinstance(step, SiteEmailDraftProgress | SiteEmailDraft):
+                    step = step.model_copy(update={"subject": forced_subject})
                 if isinstance(step, SiteEmailDraft):
                     step = step.model_copy(update={"signature_name": signature_name})
                     await asyncio.to_thread(self._keep, site_id, step)

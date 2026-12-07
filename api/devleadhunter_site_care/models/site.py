@@ -39,6 +39,8 @@ class SiteCareSite(Base):
         points: The twelve points of the last check.
         reading: What the last check read.
         checked_at: When it was last checked.
+        found_at: When it last became a site to look at: brought by a search, found hacked or worth a message by a
+            later check, or given the address it lacked. The lists show the most recent first.
         page_slug: The address of the page prepared for its owner, unguessable.
         page_opened_at: When a visitor first opened that page.
         page_last_opened_at: When a visitor last opened that page.
@@ -79,6 +81,7 @@ class SiteCareSite(Base):
     points: Mapped[list[dict[str, Any]]] = mapped_column(JSON, nullable=False, default=list)
     reading: Mapped[dict[str, Any]] = mapped_column(JSON, nullable=False, default=dict)
     checked_at: Mapped[datetime] = mapped_column(default=naive_utc_now, nullable=False, index=True)
+    found_at: Mapped[datetime | None] = mapped_column(default=naive_utc_now, nullable=True, index=True)
 
     page_slug: Mapped[str] = mapped_column(String(160), nullable=False, unique=True, index=True)
     page_opened_at: Mapped[datetime | None] = mapped_column(nullable=True)

@@ -469,7 +469,7 @@ class TestOpenMapSearch:
         assert was_worked_on is False
         assert client.get(f"{_SITES}?tab=all", headers=auth_headers).json()["sites"] == []
 
-    def test_the_open_map_not_answering_ends_the_search_with_the_reason(
+    def test_the_open_map_not_answering_ends_the_search_without_naming_the_service(
         self, client: TestClient, auth_headers: dict[str, str], monkeypatch: pytest.MonkeyPatch
     ) -> None:
         async def businesses_of(_self: OpenMapDirectory, _department: str, _families: list[BusinessFamily]) -> None:
@@ -480,7 +480,9 @@ class TestOpenMapSearch:
         search = _run_search(client, auth_headers, departments=["35"], count=10)
 
         assert search["status"] == "failed"
-        assert search["note"].startswith("OpenStreetMap ne répond pas (HTTP 504).")
+        assert search["note"] == (
+            "La liste des entreprises n’a pas pu être lue. Les sites déjà gardés sont dans la liste : relancez plus tard."
+        )
 
     def test_a_search_without_a_known_department_is_refused(
         self, client: TestClient, auth_headers: dict[str, str]

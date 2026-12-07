@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from datetime import datetime
+from typing import ClassVar
 
 from sqlalchemy.orm import Session
 
@@ -28,6 +29,8 @@ from devleadhunter_site_care.services.watch_service import (
 
 class WatchViews:
     """Turns what the watch found into the page: the week's summary, the sites that changed, the dates coming up."""
+
+    SEVERAL_SITES_ACTION_LABEL: ClassVar[str] = "Voir les sites à contacter"
 
     def response(self, db: Session, user_id: int, now: datetime) -> WatchResponse:
         """
@@ -129,7 +132,7 @@ class WatchViews:
             detail=line.consequence,
             countdown_label=line.when_label,
             sites_label=WatchViews._sites_label(watch_date.sites),
-            action_label=line.action_label,
+            action_label=line.action_label if line.site_id is not None else WatchViews.SEVERAL_SITES_ACTION_LABEL,
             site_id=line.site_id,
         )
 

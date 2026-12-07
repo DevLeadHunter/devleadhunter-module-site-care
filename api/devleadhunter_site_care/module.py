@@ -25,6 +25,7 @@ from devleadhunter_site_care.routes import (
     owner_settings,
     public_pages,
     searches,
+    site_lists,
     sites,
     watch,
 )
@@ -87,6 +88,8 @@ class SiteCareModule(ProductModule):
         "add_site_care_email_draft",
         "add_site_care_night_search",
         "reread_site_care_unkept_map_businesses",
+        "add_site_care_found_at",
+        "add_site_care_sent_message_body",
     )
 
     def load(self) -> None:
@@ -95,12 +98,14 @@ class SiteCareModule(ProductModule):
 
     def routers(self) -> list[APIRouter]:
         """
-        The list and its sheets, the searches, the watch, the care plans, the settings, the public page and the assistant.
+        The phone's lists, the sites and their sheets, the searches, the watch, the care plans, the settings, the
+        public page and the assistant.
 
         Returns:
-            The seven routers, mounted under the API prefix.
+            The eight routers, mounted under the API prefix.
         """
         return [
+            site_lists.router,
             sites.router,
             searches.router,
             watch.router,
@@ -190,12 +195,12 @@ class SiteCareModule(ProductModule):
 
     async def send_scheduled_email(self, db: Session, *, user_id: int, record_key: str, subject: str, body: str) -> str:
         """
-        Send the first message of a site the owner planned for later, now that its time has come.
+        Send the email of a site the owner planned for later, now that its time has come.
 
         Args:
             db: Active database session.
             user_id: The owner.
-            record_key: The site's id.
+            record_key: The site's id for its first message, followed by « :follow-up » for its follow-up.
             subject: The subject the owner validated.
             body: The text the owner validated, paragraphs separated by a blank line.
 
@@ -205,11 +210,9 @@ class SiteCareModule(ProductModule):
         Raises:
             ModuleEmailRefusal: The message cannot leave; the reason is in French.
         """
-        if not record_key.isdigit():
-            raise ModuleEmailRefusal("Ce mail ne correspond à aucun site.")
         try:
-            return await send_service.send_planned_first_message(
-                db, user_id=user_id, site_id=int(record_key), subject=subject, body=body
+            return await send_service.send_planned_email(
+                db, user_id=user_id, record_key=record_key, subject=subject, body=body
             )
         except SiteCareError as error:
             raise ModuleEmailRefusal(str(error)) from error

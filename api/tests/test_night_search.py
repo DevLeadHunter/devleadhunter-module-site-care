@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import asyncio
-from datetime import datetime
+from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any
 
@@ -199,6 +199,80 @@ class TestLaunch:
         running.status = "completed"
         db.commit()
         assert len(night_search_service.launch_due_searches(_THREE_IN_THE_NIGHT_IN_PARIS)) == 1
+
+
+class TestRetry:
+    @staticmethod
+    def _break_latest_search(db: Session, broke_at: datetime) -> SiteCareSearch:
+        """The latest search of the night, broken at ``broke_at`` before reading a site."""
+        latest_search: SiteCareSearch = _searches_of_the_night(db)[-1]
+        latest_search.status = "failed"
+        latest_search.completed_at = broke_at
+        db.commit()
+        return latest_search
+
+    def test_a_search_of_the_night_that_broke_is_launched_again_twenty_minutes_later(
+        self, db: Session, owner: User
+    ) -> None:
+        _past_search(db, owner)
+        night_search_service.launch_due_searches(_QUARTER_TO_MIDNIGHT_IN_PARIS)
+        broke_at: datetime = _QUARTER_TO_MIDNIGHT_IN_PARIS + timedelta(minutes=5)
+        broken_search: SiteCareSearch = self._break_latest_search(db, broke_at)
+
+        assert night_search_service.launch_due_searches(broke_at + timedelta(minutes=19)) == []
+        launched = night_search_service.launch_due_searches(broke_at + timedelta(minutes=20))
+
+        first_search, second_search = _searches_of_the_night(db)
+        assert first_search.id == broken_search.id and launched == [second_search.id]
+        assert second_search.departments == first_search.departments
+        assert second_search.status == "pending"
+
+    def test_a_night_stops_launching_after_eight_searches(self, db: Session, owner: User) -> None:
+        _past_search(db, owner)
+        instant: datetime = _QUARTER_TO_MIDNIGHT_IN_PARIS
+        for _ in range(11):
+            night_search_service.launch_due_searches(instant)
+            self._break_latest_search(db, instant)
+            instant += timedelta(minutes=20)
+
+        assert len(_searches_of_the_night(db)) == 8
+
+    def test_a_search_that_broke_before_reading_a_site_is_not_told_to_its_owner(
+        self, db: Session, owner: User, notifications_sent: list[dict[str, Any]]
+    ) -> None:
+        _past_search(db, owner, origin="night", status="failed")
+
+        assert asyncio.run(night_search_service.announce_finished_searches()) == 0
+        assert notifications_sent == []
+
+
+class TestMissedNight:
+    def test_the_owner_reads_that_the_night_brought_nothing_once_it_is_over(self, db: Session, owner: User) -> None:
+        _past_search(db, owner)
+        _past_search(db, owner, origin="night", status="failed", created_at=_QUARTER_TO_MIDNIGHT_IN_PARIS)
+
+        assert night_search_service.missed_night_note(db, owner.id, _THREE_IN_THE_NIGHT_IN_PARIS) is None
+        assert night_search_service.missed_night_note(db, owner.id, _NOON_IN_PARIS) == (
+            "Pas de recherche cette nuit, reprise ce soir"
+        )
+
+    def test_a_night_that_read_sites_says_nothing(self, db: Session, owner: User) -> None:
+        _past_search(db, owner)
+        _past_search(
+            db, owner, origin="night", status="failed", checked_count=40, created_at=_QUARTER_TO_MIDNIGHT_IN_PARIS
+        )
+
+        assert night_search_service.missed_night_note(db, owner.id, _NOON_IN_PARIS) is None
+
+    def test_nothing_is_said_to_an_owner_who_expects_no_search(self, db: Session, owner: User) -> None:
+        assert night_search_service.missed_night_note(db, owner.id, _NOON_IN_PARIS) is None
+
+        _past_search(db, owner)
+        settings = owner_settings_service.get(db, owner.id)
+        settings.night_search = NightSearchSettings(is_on=False)
+        owner_settings_service.save(db, owner.id, settings)
+
+        assert night_search_service.missed_night_note(db, owner.id, _NOON_IN_PARIS) is None
 
 
 class TestDawn:

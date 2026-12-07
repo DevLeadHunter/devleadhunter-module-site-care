@@ -1,7 +1,7 @@
 <template>
   <div class="flex min-h-full flex-col gap-7">
     <div class="flex items-center">
-      <SiteCareBackLink :to="SITE_CARE_SECTION_PATH">Mes prospects</SiteCareBackLink>
+      <SiteCareBackLink :to="SITE_CARE_SECTION_PATH">{{ SITE_CARE_HOME_LABEL }}</SiteCareBackLink>
     </div>
 
     <UiLoader v-if="isLoadingOptions" label="Chargement de la recherche…" />
@@ -270,8 +270,8 @@
               Revenir
             </SiteCareButton>
           </template>
-          <SiteCareButton v-else :to="SITE_CARE_SECTION_PATH" size="large" class="w-full">
-            Voir mes prospects
+          <SiteCareButton v-else :to="SITE_CARE_SITES_PATH" size="large" class="w-full">
+            Voir les sites à contacter
           </SiteCareButton>
         </div>
       </SiteCareStepActionCard>
@@ -299,7 +299,7 @@ import type {
 } from '../../../types/SiteCareSearchPage'
 import { computed, onMounted, ref, watch } from 'vue'
 import { useDashboardScroll } from '~/composables/useDashboardScroll'
-import { SITE_CARE_SECTION_PATH } from '../../../constants/siteCareModule'
+import { SITE_CARE_HOME_LABEL, SITE_CARE_SECTION_PATH, SITE_CARE_SITES_PATH } from '../../../constants/siteCareModule'
 import { SiteCareService } from '../../../services/siteCareService'
 
 definePageMeta({ layout: 'dashboard', middleware: ['auth', 'site-care-module'] })
@@ -472,8 +472,8 @@ const countHint: ComputedRef<string> = computed((): string => {
 
 const launchedLine: ComputedRef<string> = computed((): string =>
   isSearchingOpenMap.value
-    ? 'Elle tourne toute seule : comptez 20 à 40 minutes par département. Les prospects arrivent dans « Mes prospects » au fur et à mesure, et la recherche s’arrête depuis cette page.'
-    : 'Elle tourne toute seule. Les prospects arrivent dans « Mes prospects » au fur et à mesure.',
+    ? 'Elle tourne toute seule : comptez 20 à 40 minutes par département. Les sites arrivent dans « À contacter » au fur et à mesure, et la recherche s’arrête depuis cette page.'
+    : 'Elle tourne toute seule. Les sites arrivent dans « À contacter » au fur et à mesure.',
 )
 
 const recapRows: ComputedRef<SiteCareSearchRecapRow[]> = computed((): SiteCareSearchRecapRow[] => {

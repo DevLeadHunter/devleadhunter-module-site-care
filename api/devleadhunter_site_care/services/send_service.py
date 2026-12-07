@@ -2,18 +2,27 @@
 Sends the module's messages through the core: its sender, its signature, its unsubscribe footer, its reply capture.
 
 A business becomes a prospect of the core the first time it is written to. From then on the core's rules apply to
-it like to any prospect: « ne plus contacter », the lock between modules, the unsubscribe list.
+it like to any prospect: « ne plus contacter », the lock between modules, the unsubscribe list. A first message left
+without an answer can be followed up once.
+
+A first message that gives the link of the page prepared for a hacked site never leaves before the core holds the
+photograph that page shows as its proof.
 """
 
 from __future__ import annotations
 
 import logging
-from datetime import datetime
+from dataclasses import dataclass, field
+from datetime import datetime, timedelta
+from typing import ClassVar
 
+from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from core.clock import naive_utc_now
 from core.config import settings as core_settings
+from core.product_modules.notification_detail import NotificationProblemView
+from enums.scheduled_email_status import ScheduledEmailStatus
 from enums.source import Source
 from enums.website_status import WebsiteStatus
 from models.email_log import EmailLog
@@ -25,16 +34,18 @@ from models.scheduled_email import ScheduledEmail
 from services import reply_capture_service
 from services.activity_log_service import activity_log_service
 from services.campaign_queue_service import CampaignQueueService
+from services.case_screenshots_service import case_screenshots_service
 from services.contact_lock_service import contact_lock_service
 from services.email_sending_service import EmailSendingService
 from services.email_signatures import get_default_signature, render_default_signature_html
+from services.notification_detail_service import notification_detail_service
 from services.organization_service import organization_service
 from services.prospect_emails import set_prospect_emails
 from services.prospect_search.service import ProspectSearchError, prospect_search_service
 from services.prospect_search.trade_catalog import TradeCatalog
 from services.prospect_service import prospect_service
 from services.reply_inbox_forward_service import inbox_copy_address
-from services.scheduled_email_service import ScheduledEmailError, scheduled_email_service
+from services.scheduled_email_service import KIND_MODULE_EMAIL, ScheduledEmailError, scheduled_email_service
 from services.sending_identity import SendingIdentity, SendingNotConfiguredError, resolve_sending_identity
 from services.unsubscribe_service import unsubscribe_service
 
@@ -42,6 +53,7 @@ from devleadhunter_site_care import MODULE_KEY
 from devleadhunter_site_care.models.sent_message import SiteCareSentMessage
 from devleadhunter_site_care.models.site import SiteCareSite
 from devleadhunter_site_care.services.owner_settings_service import OwnerSettings, owner_settings_service
+from devleadhunter_site_care.services.site_evidence import SiteEvidence
 from devleadhunter_site_care.services.site_message import OutgoingMessage, SiteMessageWriter, SiteSubject
 from devleadhunter_site_care.services.site_points import FrenchDates
 from devleadhunter_site_care.services.site_service import SiteCareError, site_service
@@ -50,11 +62,33 @@ logger = logging.getLogger(__name__)
 
 ACTIVITY_CATEGORY: str = MODULE_KEY
 FIRST_MESSAGE: str = "first"
+FOLLOW_UP: str = "followup"
 MONTHLY_REPORT: str = "report"
+_FOLLOW_UP_RECORD_SUFFIX: str = ":follow-up"
+
+
+@dataclass(frozen=True)
+class PlannedEmails:
+    """
+    The emails an owner planned for later that have not left yet.
+
+    Attributes:
+        first_messages: The first message waiting for its time, by site.
+        follow_ups: The follow-up waiting for its time, by site.
+    """
+
+    first_messages: dict[int, ScheduledEmail] = field(default_factory=dict)
+    follow_ups: dict[int, ScheduledEmail] = field(default_factory=dict)
 
 
 class SendService:
-    """Sends a site's first message and a client's monthly report."""
+    """Sends a site's first message, its one follow-up and a client's monthly report."""
+
+    PROOF_PATIENCE: ClassVar[timedelta] = timedelta(seconds=45)
+    PLANNED_PROOF_PATIENCE: ClassVar[timedelta] = timedelta(minutes=2)
+    MISSING_PROOF_REFUSAL: ClassVar[str] = (
+        "La photo de la preuve n’a pas pu être prise. Relisez le site, puis réessayez."
+    )
 
     @staticmethod
     def page_url(site: SiteCareSite) -> str:
@@ -102,6 +136,72 @@ class SendService:
         prospect: ProspectDB | None = db.get(ProspectDB, site.prospect_id) if site.prospect_id else None
         return self._prospect_refusal(prospect, site.email, naive_utc_now()) if prospect is not None else None
 
+    async def prepare_proof(self, db: Session, site: SiteCareSite, settings: OwnerSettings) -> None:
+        """
+        Have the photograph of a site's problem taken in the background, so it is there when its email leaves.
+
+        It never fails: the send checks again.
+
+        Args:
+            db: Active database session.
+            site: The site.
+            settings: The owner's settings.
+        """
+        problem_view: NotificationProblemView | None = self._problem_view_of(site, settings)
+        if problem_view is None:
+            return
+        try:
+            await case_screenshots_service.page_screenshots(
+                db,
+                user_id=site.user_id,
+                module_key=MODULE_KEY,
+                case_key=SiteEvidence.case_key(site),
+                website_url=site.website,
+                problem_view=problem_view,
+            )
+        except Exception:
+            logger.warning("[SiteCare] proof photograph of site %s not started", site.id, exc_info=True)
+
+    async def _require_proof(
+        self, db: Session, site: SiteCareSite, settings: OwnerSettings, patience: timedelta
+    ) -> None:
+        """
+        Make sure the page prepared for a site can show its proof, taking the photograph on the spot when it is missing.
+
+        The database connection is given back while the photograph is taken, so the site is read again afterwards.
+
+        Raises:
+            SiteCareError: The photograph could not be taken; the reason is in French.
+        """
+        problem_view: NotificationProblemView | None = self._problem_view_of(site, settings)
+        if problem_view is None:
+            return
+        case_key: str = SiteEvidence.case_key(site)
+        if (
+            notification_detail_service.latest_problem_photograph(
+                db, user_id=site.user_id, module_key=MODULE_KEY, case_key=case_key
+            )
+            is not None
+        ):
+            return
+        photograph: object | None = await case_screenshots_service.problem_photograph_now(
+            db,
+            user_id=site.user_id,
+            module_key=MODULE_KEY,
+            case_key=case_key,
+            website_url=site.website,
+            problem_view=problem_view,
+            patience=patience,
+        )
+        db.refresh(site)
+        if photograph is None:
+            raise SiteCareError(self.MISSING_PROOF_REFUSAL)
+
+    @staticmethod
+    def _problem_view_of(site: SiteCareSite, settings: OwnerSettings) -> NotificationProblemView | None:
+        """What the core photographs as the proof of a site's most pressing point, None when its page shows none."""
+        return SiteEvidence.problem_view_of(site_service.summary_of(site, settings.writing_rules).lead)
+
     @staticmethod
     def default_signature_name(db: Session, user_id: int) -> str | None:
         """
@@ -133,6 +233,275 @@ class SendService:
             db, user_id=site.user_id, module_key=MODULE_KEY, record_key=str(site.id)
         )
         return None if planned is None else scheduled_email_service.send_time_label(planned.scheduled_at)
+
+    @staticmethod
+    def planned_emails(db: Session, user_id: int) -> PlannedEmails:
+        """
+        Every email of an owner that waits for its time, read in one query.
+
+        Args:
+            db: Active database session.
+            user_id: The owner.
+
+        Returns:
+            The first messages and the follow-ups planned, each by its site.
+        """
+        planned: PlannedEmails = PlannedEmails()
+        waiting_emails: list[ScheduledEmail] = list(
+            db.execute(
+                select(ScheduledEmail)
+                .where(
+                    ScheduledEmail.user_id == user_id,
+                    ScheduledEmail.kind == KIND_MODULE_EMAIL,
+                    ScheduledEmail.module_key == MODULE_KEY,
+                    ScheduledEmail.status == ScheduledEmailStatus.PENDING.value,
+                )
+                .order_by(ScheduledEmail.scheduled_at.desc())
+            ).scalars()
+        )
+        for waiting_email in waiting_emails:
+            record_key: str = waiting_email.case_key or ""
+            is_follow_up: bool = record_key.endswith(_FOLLOW_UP_RECORD_SUFFIX)
+            site_key: str = record_key.removesuffix(_FOLLOW_UP_RECORD_SUFFIX)
+            if not site_key.isdigit():
+                continue
+            site_id: int = int(site_key)
+            if is_follow_up:
+                planned.follow_ups[site_id] = waiting_email
+            else:
+                planned.first_messages[site_id] = waiting_email
+        return planned
+
+    @staticmethod
+    def replied_site_ids(db: Session, site_ids: list[int]) -> set[int]:
+        """
+        Which sites answered one of the messages sent about them, the first as much as its follow-up.
+
+        Args:
+            db: Active database session.
+            site_ids: The sites to look at.
+
+        Returns:
+            The ids of the sites with a reply.
+        """
+        if not site_ids:
+            return set()
+        return set(
+            db.execute(
+                select(SiteCareSentMessage.site_id)
+                .join(EmailLog, EmailLog.id == SiteCareSentMessage.email_log_id)
+                .where(SiteCareSentMessage.site_id.in_(site_ids), EmailLog.replied_at.is_not(None))
+                .distinct()
+            ).scalars()
+        )
+
+    def follow_up_refusal(self, db: Session, site: SiteCareSite) -> str | None:
+        """
+        Why a follow-up cannot leave for a site, from what is already known without asking anything outside.
+
+        Args:
+            db: Active database session.
+            site: The site.
+
+        Returns:
+            The French reason, or None when a follow-up can be written: a first message left, no follow-up did or
+            waits, the business did not answer, and the core allows writing to it.
+        """
+        if site.written_at is None:
+            return "Aucun mail n’est encore parti pour ce site."
+        if self._sent_message(db, site, FOLLOW_UP) is not None:
+            return "Une relance est déjà partie pour ce site."
+        scheduled_label: str | None = self.scheduled_follow_up_label(db, site)
+        if scheduled_label is not None:
+            return f"Une relance est programmée pour {scheduled_label}."
+        if site.id in self.replied_site_ids(db, [site.id]):
+            return "Ce prospect a répondu : la suite se passe dans la conversation."
+        if not site.email:
+            return "Pas d’adresse e-mail pour ce prospect."
+        prospect: ProspectDB | None = db.get(ProspectDB, site.prospect_id) if site.prospect_id else None
+        return self._prospect_refusal(prospect, site.email, naive_utc_now()) if prospect is not None else None
+
+    @staticmethod
+    def scheduled_follow_up_label(db: Session, site: SiteCareSite) -> str | None:
+        """
+        When the follow-up planned for a site leaves.
+
+        Args:
+            db: Active database session.
+            site: The site.
+
+        Returns:
+            The time in words (« lundi 30 novembre à 9 h »), None when no follow-up is planned.
+        """
+        planned: ScheduledEmail | None = scheduled_email_service.pending_module_email(
+            db, user_id=site.user_id, module_key=MODULE_KEY, record_key=f"{site.id}{_FOLLOW_UP_RECORD_SUFFIX}"
+        )
+        return None if planned is None else scheduled_email_service.send_time_label(planned.scheduled_at)
+
+    def first_message_log(self, db: Session, site: SiteCareSite) -> EmailLog | None:
+        """
+        The core's log of the first message sent about a site.
+
+        Args:
+            db: Active database session.
+            site: The site.
+
+        Returns:
+            The log, None when no first message left or the core no longer holds it.
+        """
+        sent: SiteCareSentMessage | None = self._sent_message(db, site, FIRST_MESSAGE)
+        return db.get(EmailLog, sent.email_log_id) if sent is not None and sent.email_log_id is not None else None
+
+    async def send_or_schedule_follow_up(
+        self, db: Session, site: SiteCareSite, *, subject: str, body: str, send_at: datetime | None
+    ) -> None:
+        """
+        Send the follow-up of a site now, or plan it for later, as the owner read it again.
+
+        Args:
+            db: Active database session.
+            site: The site.
+            subject: Its subject.
+            body: Its text, paragraphs separated by a blank line; it leaves as it is.
+            send_at: When to send it (naive UTC), None to send it now.
+
+        Raises:
+            SiteCareError: The follow-up cannot leave, or not at that time; the reason is in French.
+        """
+        message: OutgoingMessage = OutgoingMessage.of_text(subject, body)
+        if send_at is None:
+            await self.send_follow_up(db, site, message)
+            return
+        refusal: str | None = self.follow_up_refusal(db, site)
+        if refusal is not None:
+            raise SiteCareError(refusal)
+        if not message.paragraphs or not site.email:
+            raise SiteCareError("Rien à écrire pour ce site.")
+        if unsubscribe_service.is_unsubscribed(db, site.email):
+            raise SiteCareError(f"{site.email} s’est désabonné : plus aucun message ne part vers cette adresse.")
+        try:
+            scheduled_email_service.schedule_module_email(
+                db,
+                user_id=site.user_id,
+                module_key=MODULE_KEY,
+                record_key=f"{site.id}{_FOLLOW_UP_RECORD_SUFFIX}",
+                recipient_email=site.email,
+                subject=message.subject,
+                body_text="\n\n".join(message.paragraphs),
+                scheduled_at=send_at,
+            )
+        except ScheduledEmailError as error:
+            raise SiteCareError(str(error)) from error
+        if site.email_draft is not None:
+            site.email_draft = {**site.email_draft, "subject": subject.strip(), "body": body.strip()}
+            db.commit()
+
+    async def send_follow_up(self, db: Session, site: SiteCareSite, message: OutgoingMessage) -> None:
+        """
+        Send the one follow-up of a site to its business; the email kept for the site is then forgotten.
+
+        Args:
+            db: Active database session.
+            site: The site.
+            message: The follow-up to send as it is.
+
+        Raises:
+            SiteCareError: The follow-up cannot leave; the reason is in French, ready to be shown.
+        """
+        refusal: str | None = self.follow_up_refusal(db, site)
+        if refusal is not None:
+            raise SiteCareError(refusal)
+        if not message.paragraphs or not site.email:
+            raise SiteCareError("Rien à écrire pour ce site.")
+        identity: SendingIdentity = self._sending_identity(db, site.user_id)
+        if unsubscribe_service.is_unsubscribed(db, site.email):
+            raise SiteCareError(f"{site.email} s’est désabonné : plus aucun message ne part vers cette adresse.")
+        prospect: ProspectDB = await self._prospect_of(db, site)
+        now: datetime = naive_utc_now()
+        prospect_refusal: str | None = self._prospect_refusal(prospect, site.email, now)
+        if prospect_refusal is not None:
+            raise SiteCareError(prospect_refusal)
+        identification_refusal: str | None = EmailSendingService(db).sender_identification_refusal(
+            site.user_id, str(prospect.id)
+        )
+        if identification_refusal:
+            raise SiteCareError(identification_refusal)
+        email_log_id: int = await self._send(
+            db, site, identity, message, prospect_id=prospect.id, is_transactional=False
+        )
+        contact_lock_service.record_contact(prospect, MODULE_KEY, now)
+        site.last_email_log_id = email_log_id
+        site.email_draft = None
+        db.add(
+            SiteCareSentMessage(
+                user_id=site.user_id,
+                site_id=site.id,
+                email_log_id=email_log_id,
+                kind=FOLLOW_UP,
+                subject=message.subject,
+                body_text="\n\n".join(message.paragraphs),
+                with_page_link=self.page_url(site) in "\n".join(message.paragraphs),
+                sent_at=now,
+            )
+        )
+        db.commit()
+        activity_log_service.record(
+            category=ACTIVITY_CATEGORY,
+            action="follow_up_sent",
+            title=f"Relance envoyée à {site.business_name}",
+            detail=message.subject,
+            user_id=site.user_id,
+            entity_type="site_care_site",
+            entity_id=site.id,
+        )
+
+    def cancel_scheduled_follow_up(self, db: Session, site: SiteCareSite) -> None:
+        """
+        Call off the follow-up planned for a site.
+
+        Args:
+            db: Active database session.
+            site: The site.
+
+        Raises:
+            SiteCareError: No follow-up is waiting for its time; the reason is in French.
+        """
+        planned: ScheduledEmail | None = scheduled_email_service.pending_module_email(
+            db, user_id=site.user_id, module_key=MODULE_KEY, record_key=f"{site.id}{_FOLLOW_UP_RECORD_SUFFIX}"
+        )
+        if planned is None or not scheduled_email_service.cancel(db, site.user_id, planned.id):
+            raise SiteCareError("Aucune relance n’attend de partir pour ce site.")
+
+    async def send_planned_email(self, db: Session, *, user_id: int, record_key: str, subject: str, body: str) -> str:
+        """
+        Send an email the owner planned for a site, now that its time has come, with every rule of a send.
+
+        Args:
+            db: Active database session.
+            user_id: The owner.
+            record_key: What was planned: the site's id for its first message, followed by « :follow-up » for its
+                follow-up.
+            subject: The subject the owner validated.
+            body: The text the owner validated, paragraphs separated by a blank line.
+
+        Returns:
+            What left, in French.
+
+        Raises:
+            SiteCareError: The email cannot leave; the reason is in French.
+        """
+        site_key: str = record_key.removesuffix(_FOLLOW_UP_RECORD_SUFFIX)
+        if not site_key.isdigit():
+            raise SiteCareError("Ce mail ne correspond à aucun site.")
+        if site_key == record_key:
+            return await self.send_planned_first_message(
+                db, user_id=user_id, site_id=int(site_key), subject=subject, body=body
+            )
+        site: SiteCareSite | None = site_service.get(db, user_id, int(site_key))
+        if site is None:
+            raise SiteCareError("Ce site n’est plus dans vos prospects.")
+        await self.send_follow_up(db, site, OutgoingMessage.of_text(subject, body))
+        return f"Relance envoyée à {site.email}"
 
     async def send_or_schedule_first_message(
         self,
@@ -177,6 +546,7 @@ class SendService:
             if subject is not None and body is not None and site.email_draft is not None:
                 site.email_draft = {**site.email_draft, "subject": subject.strip(), "body": body.strip()}
                 db.commit()
+            await self.prepare_proof(db, site, settings)
 
     def schedule_first_message(
         self, db: Session, site: SiteCareSite, settings: OwnerSettings, message: OutgoingMessage, send_at: datetime
@@ -247,6 +617,7 @@ class SendService:
             owner_settings_service.get(db, user_id),
             with_page_link=self.page_url(site) in body,
             message=OutgoingMessage.of_text(subject, body),
+            proof_patience=self.PLANNED_PROOF_PATIENCE,
         )
         return f"Mail envoyé à {site.email}"
 
@@ -275,6 +646,7 @@ class SendService:
         *,
         with_page_link: bool,
         message: OutgoingMessage | None = None,
+        proof_patience: timedelta | None = None,
     ) -> None:
         """
         Send the first message about a site to its business; the email kept for the site is then forgotten.
@@ -286,6 +658,8 @@ class SendService:
             with_page_link: Whether the message carries the link of the page prepared for the owner.
             message: The message to send as it is (written from a notification and read again), None for the module's
                 own wording.
+            proof_patience: How long to wait for the photograph of the proof when the page lacks it, the time a
+                screen can wait when omitted.
 
         Raises:
             SiteCareError: The message cannot leave; the reason is in French, ready to be shown.
@@ -297,6 +671,11 @@ class SendService:
             message = self.writer_for(site, settings).first_message(with_page_link=with_page_link)
         if message is None or not message.paragraphs or not site.email:
             raise SiteCareError("Rien à écrire pour ce site.")
+        if self.page_url(site) in "\n".join(message.paragraphs):
+            await self._require_proof(db, site, settings, proof_patience or self.PROOF_PATIENCE)
+            refusal = self.first_message_refusal(db, site, settings)
+            if refusal is not None:
+                raise SiteCareError(refusal)
         identity: SendingIdentity = self._sending_identity(db, site.user_id)
         if unsubscribe_service.is_unsubscribed(db, site.email):
             raise SiteCareError(f"{site.email} s’est désabonné : plus aucun message ne part vers cette adresse.")
@@ -324,6 +703,7 @@ class SendService:
                 email_log_id=email_log_id,
                 kind=FIRST_MESSAGE,
                 subject=message.subject,
+                body_text="\n\n".join(message.paragraphs),
                 with_page_link=with_page_link,
                 sent_at=now,
             )
@@ -441,6 +821,20 @@ class SendService:
         if not result.get("success") or result.get("email_log_id") is None:
             raise SiteCareError(f"Le message n’est pas parti : {result.get('error') or 'erreur inconnue'}")
         return int(result["email_log_id"])
+
+    @staticmethod
+    def _sent_message(db: Session, site: SiteCareSite, kind: str) -> SiteCareSentMessage | None:
+        """The latest message of one kind that left about a site, None when none did."""
+        return (
+            db.execute(
+                select(SiteCareSentMessage)
+                .where(SiteCareSentMessage.site_id == site.id, SiteCareSentMessage.kind == kind)
+                .order_by(SiteCareSentMessage.sent_at.desc())
+                .limit(1)
+            )
+            .scalars()
+            .first()
+        )
 
     @staticmethod
     def _sending_identity(db: Session, user_id: int) -> SendingIdentity:

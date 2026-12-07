@@ -4,7 +4,8 @@ The search the module launches by itself each night, for the owners who left it 
 Once a night, from 23:30 in Paris, an owner who is not searching gets a search on the open map: every family of
 businesses, the sites with a security issue kept, on the next départements. Those are first the ones that still
 hold businesses nobody read, then the ones never gone through, the nearest to Rennes first. A search of the night
-still running at dawn is stopped, the next night goes on from there, and its owner is told what it brought.
+that broke is launched again a little later the same night, from where it stopped. One still running at dawn is
+stopped, the next night goes on from there, and its owner is told what the night brought.
 """
 
 from __future__ import annotations
@@ -12,9 +13,8 @@ from __future__ import annotations
 import asyncio
 import logging
 from dataclasses import dataclass
-from datetime import UTC, datetime, time, timedelta
+from datetime import datetime, timedelta
 from typing import ClassVar
-from zoneinfo import ZoneInfo
 
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
@@ -36,6 +36,7 @@ from devleadhunter_site_care.french_departments import FrenchDepartments
 from devleadhunter_site_care.models.map_business import SiteCareMapBusiness
 from devleadhunter_site_care.models.search import SiteCareSearch
 from devleadhunter_site_care.models.site import SiteCareSite
+from devleadhunter_site_care.services.night_hours import NightHours
 from devleadhunter_site_care.services.owner_settings_service import NightSearchSettings, owner_settings_service
 from devleadhunter_site_care.services.search_service import SearchRequest, SearchService, search_service
 from devleadhunter_site_care.services.search_wording import SearchWording
@@ -43,50 +44,6 @@ from devleadhunter_site_care.services.search_wording import SearchWording
 logger = logging.getLogger(__name__)
 
 SITES_PAGE_URL: str = "/dashboard/site-care"
-
-
-class NightHours:
-    """Tells the owners' night, in Paris time, from the instants the database stores (naive UTC)."""
-
-    _OWNER_TIME_ZONE: ClassVar[ZoneInfo] = ZoneInfo("Europe/Paris")
-    _FIRST_LAUNCH: ClassVar[time] = time(23, 30)
-    _LAST_LAUNCH: ClassVar[time] = time(5, 0)
-    _DAWN: ClassVar[time] = time(7, 0)
-
-    @classmethod
-    def launch_night_of(cls, now: datetime) -> datetime | None:
-        """
-        The night a search can be launched in at a given instant.
-
-        Args:
-            now: The instant (naive UTC).
-
-        Returns:
-            The instant that night opened (naive UTC), None outside the hours a search of the night is launched.
-        """
-        local_now: datetime = now.replace(tzinfo=UTC).astimezone(cls._OWNER_TIME_ZONE)
-        if local_now.time() >= cls._FIRST_LAUNCH:
-            opening_day: datetime = local_now
-        elif local_now.time() < cls._LAST_LAUNCH:
-            opening_day = local_now - timedelta(days=1)
-        else:
-            return None
-        local_opening: datetime = datetime.combine(opening_day.date(), cls._FIRST_LAUNCH, tzinfo=cls._OWNER_TIME_ZONE)
-        return local_opening.astimezone(UTC).replace(tzinfo=None)
-
-    @classmethod
-    def is_night(cls, now: datetime) -> bool:
-        """
-        Whether an instant falls in the night, when the background work runs without anyone waiting for the server.
-
-        Args:
-            now: The instant (naive UTC).
-
-        Returns:
-            True from 23:30 to dawn, in Paris time.
-        """
-        local_time: time = now.replace(tzinfo=UTC).astimezone(cls._OWNER_TIME_ZONE).time()
-        return local_time >= cls._FIRST_LAUNCH or local_time < cls._DAWN
 
 
 @dataclass(frozen=True)
@@ -110,9 +67,13 @@ class NightReport:
 class NightSearchService:
     """Launches the searches of the night, stops them at dawn and tells their owners what they brought."""
 
+    RETRY_DELAY: ClassVar[timedelta] = timedelta(minutes=20)
+    MAXIMUM_LAUNCHES_PER_NIGHT: ClassVar[int] = 8
+    NO_SEARCH_LAST_NIGHT_NOTE: ClassVar[str] = "Pas de recherche cette nuit, reprise ce soir"
+
     def launch_due_searches(self, now: datetime | None = None) -> list[int]:
         """
-        Launch tonight's search of each owner who has none yet.
+        Launch tonight's search of each owner who has none yet, or whose search of tonight broke a while ago.
 
         Args:
             now: The current instant (naive UTC), the clock's when omitted.
@@ -183,6 +144,33 @@ class NightSearchService:
             )
         return len(reports)
 
+    def missed_night_note(self, db: Session, user_id: int, now: datetime | None = None) -> str | None:
+        """
+        What an owner reads once the night is over when his search of the night brought nothing because it broke.
+
+        Args:
+            db: Active database session.
+            user_id: The owner.
+            now: The current instant (naive UTC), the clock's when omitted.
+
+        Returns:
+            The line to show, None while the night can still launch a search, when one ran, or when the owner
+            has no search of the night to expect.
+        """
+        instant: datetime = now or naive_utc_now()
+        if NightHours.launch_night_of(instant) is not None:
+            return None
+        settings: NightSearchSettings = owner_settings_service.get(db, user_id).night_search
+        if not settings.is_on or user_id not in self._owners(db):
+            return None
+        searches_of_night: list[SiteCareSearch] = self._searches_of_night(
+            db, user_id, NightHours.latest_opening(instant)
+        )
+        if any(search.status != "failed" or search.checked_count > 0 for search in searches_of_night):
+            return None
+        has_something_left_to_read: bool = bool(self.next_departments(db, user_id, settings.department_count))
+        return self.NO_SEARCH_LAST_NIGHT_NOTE if has_something_left_to_read else None
+
     def next_departments(self, db: Session, user_id: int, department_count: int) -> list[str]:
         """
         The départements an owner's next search of the night goes through.
@@ -230,7 +218,7 @@ class NightSearchService:
     ) -> SiteCareSearch | None:
         """Launch an owner's search of the night, unless he switched it off, has it already or is searching."""
         settings: NightSearchSettings = owner_settings_service.get(db, user_id).night_search
-        if not settings.is_on or self._has_search_of_night(db, user_id, night_opening):
+        if not settings.is_on or not self._is_launch_due(db, user_id, instant, night_opening):
             return None
         latest_search: SiteCareSearch | None = search_service.current(db, user_id)
         if latest_search is not None and latest_search.status in ACTIVE_SEARCH_STATUSES:
@@ -255,7 +243,11 @@ class NightSearchService:
         return search
 
     def _take_reports_to_send(self) -> list[NightReport]:
-        """The searches of the night that ended and were not told yet, each noted as told so it is told once."""
+        """
+        The searches of the night that ended and were not told yet, each noted as told so it is told once.
+
+        One that broke before reading anything is not told: the night launches it again by itself.
+        """
         with SessionLocal() as db:
             finished_searches: list[SiteCareSearch] = list(
                 db.execute(
@@ -270,6 +262,9 @@ class NightSearchService:
             )
             reports: list[NightReport] = []
             for search in finished_searches:
+                search.announced_at = naive_utc_now()
+                if search.status == "failed" and search.checked_count == 0:
+                    continue
                 hacked_site_count: int = self._hacked_site_count(db, search.id)
                 reports.append(
                     NightReport(
@@ -279,7 +274,6 @@ class NightSearchService:
                         hacked_site_count=hacked_site_count,
                     )
                 )
-                search.announced_at = naive_utc_now()
             db.commit()
             return reports
 
@@ -288,20 +282,36 @@ class NightSearchService:
         """The owners who use the module's search: those who launched one at least once."""
         return list(db.execute(select(SiteCareSearch.user_id).distinct().order_by(SiteCareSearch.user_id)).scalars())
 
+    def _is_launch_due(self, db: Session, user_id: int, instant: datetime, night_opening: datetime) -> bool:
+        """
+        Whether an owner's search of the night is to launch now.
+
+        Returns:
+            True when none was launched since the night opened, or when the latest one broke a while ago and the
+            night has not launched too many yet.
+        """
+        searches_of_night: list[SiteCareSearch] = self._searches_of_night(db, user_id, night_opening)
+        if not searches_of_night:
+            return True
+        latest_search: SiteCareSearch = searches_of_night[-1]
+        if latest_search.status != "failed" or len(searches_of_night) >= self.MAXIMUM_LAUNCHES_PER_NIGHT:
+            return False
+        broke_at: datetime = latest_search.completed_at or latest_search.created_at
+        return instant - broke_at >= self.RETRY_DELAY
+
     @staticmethod
-    def _has_search_of_night(db: Session, user_id: int, night_opening: datetime) -> bool:
-        """Whether an owner's search of the night was already launched since the night opened."""
-        return (
+    def _searches_of_night(db: Session, user_id: int, night_opening: datetime) -> list[SiteCareSearch]:
+        """An owner's searches of the night launched since the night opened, the oldest first."""
+        return list(
             db.execute(
-                select(SiteCareSearch.id)
+                select(SiteCareSearch)
                 .where(
                     SiteCareSearch.user_id == user_id,
                     SiteCareSearch.origin == SearchOrigin.NIGHT.value,
                     SiteCareSearch.created_at >= night_opening,
                 )
-                .limit(1)
-            ).first()
-            is not None
+                .order_by(SiteCareSearch.id)
+            ).scalars()
         )
 
     @staticmethod

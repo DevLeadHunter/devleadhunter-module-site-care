@@ -18,9 +18,11 @@ router = APIRouter(prefix="/site-care/assistant", tags=["site-care-assistant"])
 
 
 @router.get("", response_model=AssistantHome)
-async def get_home(_current_user: User = Depends(get_current_active_user)) -> AssistantHome:
-    """The sentence under the title and the questions offered."""
-    return assistant_service.HOME
+async def get_home(
+    current_user: User = Depends(get_current_active_user), db: Session = Depends(get_db)
+) -> AssistantHome:
+    """The sentence under the title and the questions offered, each of them leading somewhere."""
+    return assistant_service.home(db, current_user.id)
 
 
 @router.post("/questions", response_model=SiteCareAssistantAnswer)

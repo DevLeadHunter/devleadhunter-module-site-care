@@ -22,6 +22,8 @@ type IssueKind = 'hack' | 'security' | 'risk' | 'late' | 'mail' | 'mobile' | 'co
 type LeadKind = IssueKind | 'ok' | 'review'
 type Tone = 'red' | 'amber' | 'green' | 'neutral' | 'ink' | 'violet'
 type SiteTab = 'to_write' | 'written' | 'no_email' | 'nothing' | 'review'
+// outdated : version à risque ou mise à jour en retard, sans piratage
+type ContactIssue = 'all' | 'outdated' | IssueKind
 ```
 
 ## Objets
@@ -158,6 +160,14 @@ type SiteDetail = {
     status_label: string
   }[]
   care_plan: { id: number; monthly_price_cents: number; started_at: string } | null
+  place_label: string // « Paysagiste · Moulins-lès-Metz »
+  title: string // ce qui a été vu, en une ligne : « PHP 7.4, plus de correctif de sécurité depuis 2022 »
+  offer_label: string | null // la correction proposée, null sans souci à corriger
+  stage: 'to_contact' | 'scheduled' | 'contacted' | 'other'
+  timeline: { label: string; when_label: string | null; state: 'done' | 'bad' | 'waiting' }[]
+  mails: { kind: 'first' | 'followup'; label: string | null; recipient_email: string; subject: string; body: string }[]
+  can_follow_up: boolean // la relance peut s'écrire
+  scheduled_follow_up_label: string | null // quand part la relance programmée (« demain à 9 h »)
 }
 ```
 
@@ -227,10 +237,23 @@ type SiteDetail = {
 - Quand le site est à revoir (`tab = review`), `fixes`, `watches` et `offer` sont vides et `message` vaut `null`.
 - `can_send` est faux quand il n'y a pas d'adresse, que le message est déjà parti, ou que le cœur interdit le
   contact.
+- `stage` dit où en est le site : à contacter (`to_contact`), son premier mail attend son heure (`scheduled`), ou il
+  a été écrit (`contacted`) ; `other` pour un site sans rien à écrire ou sans adresse. `timeline` et `mails` ne sont
+  remplis que pour `scheduled` et `contacted`.
+- `timeline` va de la plus ancienne étape à la plus récente : « Mail reçu » (ou « Mail envoyé » tant que la boîte ne
+  l'a pas pris), « Lien ouvert » ou « Pas encore ouvert », « Relance envoyée » ou « Relance programmée », puis « A
+  répondu » ou « Pas encore de réponse » ; « Adresse en erreur » (`bad`) clôt la frise d'un mail refusé.
+- `mails` : le premier mail puis sa relance, tels qu'ils sont partis ou qu'ils attendent ; le texte d'un mail parti
+  avant la v1.15.0 est relu dans le journal d'envoi du cœur.
+- Une seule relance par site : `can_follow_up` est vrai quand le premier mail est parti, qu'aucune relance n'est
+  partie ni programmée, que l'entreprise n'a pas répondu, et que le cœur permet encore de lui écrire.
 
 ## Routes
 
-### Mes prospects
+### Sites et fiches
+
+Depuis la v1.15.0, le dashboard lit ses listes sur les routes des « Écrans du téléphone » (plus bas) ;
+`GET /site-care/sites`, l'ancienne liste « Mes prospects », reste pour les applications qui la lisent encore.
 
 | Méthode et chemin | Corps ou paramètres | Réponse |
 | --- | --- | --- |
@@ -243,6 +266,10 @@ type SiteDetail = {
 | `DELETE /site-care/sites/{id}/scheduled-email` | | `SiteDetail` (le message est de nouveau à écrire) ; 409 quand aucun mail n'attend de partir |
 | `POST /site-care/sites/{id}/email-draft/stream` | `SiteEmailDraftBody` : `{}` pour le mail gardé (le premier mail quand aucun ne l'est), `rewrite` pour en écrire un autre, ou la remarque sur le précédent | `text/event-stream` : `recipient` (`SiteEmailDraftRecipient`), des `progress` (`SiteEmailDraftProgress`), puis `draft` (`SiteEmailDraft`) ou `failure` (`SiteEmailDraftFailure`) ; le mail gardé arrive tout de suite après `recipient`, sans `progress` ; 409 quand aucun mail ne peut partir |
 | `PUT /site-care/sites/{id}/email-draft` | `SiteEmailDraftChanges` : le mail gardé tel que l'utilisateur l'a retouché | 204 ; 409 quand aucun mail n'a été écrit |
+| `POST /site-care/sites/{id}/follow-up/draft/stream` | `SiteEmailDraftBody`, comme le premier mail | `text/event-stream`, mêmes événements que le premier mail : l'unique relance, écrite par Claude, qui répond au premier mail (son objet est toujours « Re : » suivi du premier objet) ; 409 quand aucune relance ne peut partir |
+| `POST /site-care/sites/{id}/follow-up/send` | `SiteFollowUpBody` | `SiteDetail` ; 409 avec la raison quand la relance ne peut pas partir |
+| `DELETE /site-care/sites/{id}/follow-up/scheduled` | | `SiteDetail` (la relance est de nouveau à écrire) ; 409 quand aucune relance n'attend de partir |
+| `GET /site-care/sites/{id}/proof` | | `SiteProof` : la photo qui prouve le piratage, la même que celle de sa notification et de sa page ; prise quand le site n'en a pas encore |
 | `GET /site-care/sites/{id}/screenshots` | | `NotificationCaseScreenshots` du cœur : `pending` pendant la prise (la page relit toutes les 5 s), `ready` avec la photo du problème d'un site piraté puis l'ordinateur et le téléphone, `failed` avec la raison |
 | `DELETE /site-care/sites/{id}` | | 204 (le site sort de la liste) |
 
@@ -298,6 +325,20 @@ type SiteEmailDraft = {
   signature_name: string | null // la signature par défaut ajoutée en bas, null sans signature
 }
 type SiteEmailDraftFailure = { detail: string }
+
+type SiteFollowUpBody = {
+  subject: string // 1 à 300 caractères
+  body: string // 1 à 12 000 caractères, paragraphes séparés par une ligne vide ; part tel quel
+  send_at?: string | null // UTC sans `Z` ; absent : envoi immédiat
+}
+
+type SiteProof = {
+  status: 'none' | 'pending' | 'ready' | 'failed' // none : le site n'est pas piraté ; pending : photo en cours de prise
+  title: string | null // ce que montre la photo
+  url: string | null // le haut de la page photographiée
+  full_url: string | null // la page entière, null quand seul le haut est gardé
+  caption: string | null // « Photo prise cette nuit à 2 h 14 »
+}
 ```
 
 ```json
@@ -319,12 +360,95 @@ event: draft
 data: {"subject":"La version de PHP de votre site","body":"Bonjour,\n\nLe site de Jardins Guillot tourne avec PHP 7.4, sans correctif de sécurité depuis 2022. La correction coûte 190 €.\n\nBonne journée,","is_written_by_model":true,"signature_name":"Signature principale"}
 ```
 
+### Écrans du téléphone
+
+Depuis la v1.15.0 : l'accueil, « À contacter », les mails écrits à la suite et « Contactés ». Chaque liste a la même
+ligne, l'entreprise et un fait en dessous ; l'API écrit tous les libellés.
+
+| Méthode et chemin | Corps ou paramètres | Réponse |
+| --- | --- | --- |
+| `GET /site-care/home` | | `SiteHomeResponse` |
+| `GET /site-care/to-contact` | `issue` (`ContactIssue`, défaut `all`), `q` (mots d'un nom ou d'une ville, sans compter les accents ni les majuscules ; 120 caractères au plus), `limit` (défaut 30, max 200), `offset` | `ToContactResponse` |
+| `GET /site-care/writing-batch` | `issue`, `q` | `WritingBatchResponse` : les sites les plus récents du choix, dix au plus, dont les mails s'écrivent à la suite |
+| `POST /site-care/writing-batch` | `{ "site_ids": [12, 31] }` (1 à 50, dans l'ordre de la relecture) | `WritingBatchResponse` : parmi les sites préparés par l'assistant, ceux à qui un mail peut encore partir |
+| `GET /site-care/contacted` | | `ContactedResponse` |
+
+Un site est **à contacter** quand il mérite un message, qu'il a une adresse, qu'aucun mail n'attend son heure et que
+l'entreprise n'a pas demandé qu'on la laisse tranquille. Les listes montrent d'abord le plus récent : la date d'un
+site (`found_at`) est celle où il est devenu un site à regarder (apporté par une recherche, trouvé piraté ou devenu
+digne d'un message à une relecture, ou enfin pourvu d'une adresse).
+
+```ts
+type SiteRow = { id: number; business_name: string; fact: string } // fact : ce qui a été vu, ou ce qu'est devenu le mail
+
+type HomeBlock = {
+  key: 'hacked' | 'outdated' | 'contacted' | 'care'
+  label: string // « Sites piratés », « Sites pas à jour », « Contactés », « Clients en suivi »
+  count_label: string // le nombre, écrit à la française (« 2 426 »)
+  pill: { label: string; tone: 'neutral' | 'green' } | null // ce qui est nouveau
+  rows: SiteRow[] // les trois plus récents
+  writing_label: string | null // « Écrire aux 10 plus récents » ; seuls les sites piratés en ont un
+}
+
+type SiteHomeResponse = {
+  night_note: string | null // « Pas de recherche cette nuit, reprise ce soir » quand la recherche de la nuit a échoué
+  blocks: HomeBlock[] // « Clients en suivi » n'apparaît qu'avec un premier client
+}
+
+type ToContactResponse = {
+  issue: ContactIssue // le choix retenu
+  main_issues: { key: string; label: string }[] // « Tous les soucis (52) », « Sites piratés (48) », « Sites pas à jour (4) »
+  precise_issues_label: string // « Plus précis »
+  precise_issues: { key: string; label: string }[] // un type de souci chacun : « Sécurité (3) »
+  matching_count: number // le choix et les mots tapés
+  writing_label: string | null // « Écrire aux 10 plus récents », « Écrire au plus récent » ; null sans site ou pendant une recherche
+  empty_label: string | null // « Aucun site à contacter », « Aucun résultat » ; null quand la page a des lignes
+  rows: (SiteRow & { day_label: string })[] // day_label : « Cette nuit », « Aujourd’hui », « Dimanche 6 décembre »
+}
+
+type WritingBatchResponse = { rows: SiteRow[] }
+
+type ContactedResponse = {
+  groups: {
+    key: 'replied' | 'scheduled' | 'opened' | 'unopened' | 'bounced' // dans cet ordre ; un groupe vide n'est pas rendu
+    label: string // « Ont ouvert le lien · 4 »
+    rows: SiteRow[] // fact : « Samedi à 9 h · relancé » ; pour un mail programmé, quand il part
+    shown_count: number // les lignes montrées avant « et 13 autres »
+    more_label: string | null
+  }[]
+  empty_label: string | null // « Aucun mail parti pour l’instant »
+}
+```
+
+```json
+// SiteHomeResponse
+{
+  "night_note": null,
+  "blocks": [
+    { "key": "hacked", "label": "Sites piratés", "count_label": "48", "pill": { "label": "+2 cette nuit", "tone": "neutral" },
+      "rows": [ { "id": 37, "business_name": "Fromagerie Le Bihan", "fact": "Liens cachés vers des sites de casino" } ],
+      "writing_label": "Écrire aux 10 plus récents" },
+    { "key": "contacted", "label": "Contactés", "count_label": "9", "pill": { "label": "4 ont ouvert le lien", "tone": "green" },
+      "rows": [ { "id": 12, "business_name": "Jardins Guillot", "fact": "A ouvert le lien samedi à 9 h" } ], "writing_label": null }
+  ]
+}
+```
+
+Le badge d'un bloc de sites à contacter compte ceux de la nuit (« +2 cette nuit »), sinon ceux du jour ; celui de
+« Contactés » dit la meilleure nouvelle : une réponse, sinon un mail programmé, sinon un lien ouvert.
+
 ### Assistant
 
 | Méthode et chemin | Corps ou paramètres | Réponse |
 | --- | --- | --- |
 | `GET /site-care/assistant` | | `AssistantHome` : la phrase sous « Assistant » et les questions proposées |
-| `POST /site-care/assistant/questions` | `{ "question": "Les sites piratés à contacter", "history": [{ "question", "answer", "context" }] }` (question de 1 à 500 caractères, douze échanges passés au plus) | `SiteCareAssistantAnswer` : la réponse (`text`), les sites trouvés (`cards`, des `SiteListItem`), un graphique (`chart`) ou l'encadré à regarder d'abord (`highlight`), les mails à relire (`email_review`, un `AssistantEmailReview` ou `null`), les questions pour continuer (`next_questions`) et `context`, le résumé de ce qui a été lu, que la page renvoie tel quel dans `history` |
+| `POST /site-care/assistant/questions` | `{ "question": "Les sites piratés à contacter", "history": [{ "question", "answer", "context" }] }` (question de 1 à 500 caractères, douze échanges passés au plus) | `SiteCareAssistantAnswer` : la réponse (`text`), ses premières lignes (`rows`, trois au plus, des `AssistantRow` du cœur qui ouvrent la fiche du site) et `rest_label` (« et 7 autres »), le bouton qui continue sur une page (`action`, « Écrire les mails de ces 4 sites »), les sites trouvés (`cards`, des `SiteListItem`, pour les applications d'avant la v1.15.0), un graphique (`chart`) ou l'encadré à regarder d'abord (`highlight`), les mails à relire (`email_review`, un `AssistantEmailReview` ou `null`), les questions pour continuer (`next_questions`) et `context`, le résumé de ce qui a été lu, que la page renvoie tel quel dans `history` |
+
+Les questions proposées mènent toutes quelque part : « Écris à 10 sites piratés » vient d'abord, avec le nombre de
+sites qu'elle ouvre (« Écris aux 3 sites piratés », « Écris au site piraté »), et disparaît quand plus aucun site
+piraté n'attend de mail ; puis « Les sites pas à jour de la semaine », « Qui a ouvert son mail ? » et « Combien de
+sites par type de souci ? ». Les questions pour continuer suivent la même règle. Le cœur garde les conversations
+(`/api/v1/module-assistant/site-care/conversations`, voir `docs/PRODUCT_MODULES.md` du cœur).
 
 ```ts
 type AssistantEmailReview = {
@@ -337,7 +461,7 @@ type AssistantEmailReview = {
 { "label": "2 mails", "record_ids": [12, 31] }
 ```
 
-Claude tient la conversation et choisit parmi sept outils : chercher des sites, préparer leurs mails, les répartir, le suivi des messages, la fiche d'un site, la veille, les clients en suivi. « Préparer les mails » garde jusqu'à dix sites à qui un premier mail peut partir et rend `email_review` : la page fait écrire chaque mail par le cœur (`email-draft/stream`), le montre un par un pour qu'il soit validé ou réécrit d'après une remarque, puis l'envoie, maintenant ou programmé. Une réponse qui montre des sites à contacter propose d'abord « Écrire les mails personnalisés de ces sites ». Il écrit la phrase ; les sites, le graphique et l'encadré viennent des outils, jamais du modèle, et une réponse qui cite un nombre qu'aucun outil n'a donné est redemandée puis remplacée. Sans clé `ANTHROPIC_API_KEY`, ou si Claude ne répond pas, les mots de la question choisissent un seul outil.
+Claude tient la conversation et choisit parmi sept outils : chercher des sites, préparer leurs mails, les répartir, le suivi des messages, la fiche d'un site, la veille, les clients en suivi. « Préparer les mails » garde jusqu'à dix sites à qui un premier mail peut partir et rend `action` : son bouton ouvre la page qui écrit leurs mails à la suite (`POST /site-care/writing-batch`, puis `email-draft/stream` pour chacun), un par un, à valider ou à réécrire d'après une remarque, puis à envoyer maintenant ou à programmer ; la fin de la série ramène à la conversation. Elle rend aussi `email_review` pour les applications d'avant la v1.15.0. Une réponse qui montre des sites à contacter porte le même bouton que leur liste (« Écrire aux 10 plus récents »). Il écrit la phrase ; les sites, le graphique et l'encadré viennent des outils, jamais du modèle, et une réponse qui cite un nombre qu'aucun outil n'a donné est redemandée puis remplacée. Sans clé `ANTHROPIC_API_KEY`, ou si Claude ne répond pas, les mots de la question choisissent un seul outil.
 
 ### Nouvelle recherche
 
@@ -465,8 +589,8 @@ type WatchDate = {
   detail: string // ce que la date change pour ses sites, sans leur nombre
   countdown_label: string // « Dans 46 jours »
   sites_label: string // « 339 sites, dont 212 avec une adresse email » ; le nom de l'entreprise pour un seul site
-  action_label: string // « Voir ces 339 prospects »
-  site_id: number | null // le seul site concerné : la carte ouvre sa page ; sinon « Mes prospects » sur la date
+  action_label: string // « Voir ce prospect », « Voir les sites à contacter »
+  site_id: number | null // le seul site concerné : la carte ouvre sa page ; sinon « À contacter » sur son type de souci
 }
 
 type WatchResponse = {
@@ -515,7 +639,7 @@ type WatchEvent = {
 { "key": "php-8.2", "kind": "late", "kind_label": "Mise à jour en retard", "tone": "amber",
   "title": "PHP 8.2 s’arrête le 31 décembre 2026", "detail": "Après cette date, ces sites ne reçoivent plus de correctifs de sécurité.",
   "countdown_label": "Dans 46 jours", "sites_label": "339 sites, dont 212 avec une adresse email",
-  "action_label": "Voir ces 339 prospects", "site_id": null }
+  "action_label": "Voir les sites à contacter", "site_id": null }
 ```
 
 ### Suivis

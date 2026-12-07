@@ -54,7 +54,7 @@ export type SiteCareSiteState = {
   tone: SiteCareTone
 }
 
-/** One site of « Mes prospects »; `price_label` is the price the message names, null when there is nothing to write. */
+/** One site as an assistant's card shows it; `price_label` is the price the message names, null when there is nothing to write. */
 export type SiteCareSiteListItem = {
   id: number
   business_name: string
@@ -112,6 +112,28 @@ export type SiteCareSiteCarePlan = {
   started_at: string
 }
 
+export type SiteCareSiteStage = 'to_contact' | 'scheduled' | 'contacted' | 'other'
+
+export type SiteCareTimelineStepState = 'done' | 'bad' | 'waiting'
+
+/** One step of what became of a site's emails; `bad` when the address refused the email. */
+export type SiteCareTimelineStep = {
+  label: string
+  when_label: string | null
+  state: SiteCareTimelineStepState
+}
+
+export type SiteCareMailKind = 'first' | 'followup'
+
+/** An email of a site as it left or as it waits for its time; `label` is « Relance » over a follow-up. */
+export type SiteCareSheetMail = {
+  kind: SiteCareMailKind
+  label: string | null
+  recipient_email: string
+  subject: string
+  body: string
+}
+
 export type SiteCareSiteDetail = SiteCareSiteListItem & {
   email_source_label: string | null
   phone: string | null
@@ -134,55 +156,32 @@ export type SiteCareSiteDetail = SiteCareSiteListItem & {
   scheduled_message_label: string | null
   sent_messages: SiteCareSentMessage[]
   care_plan: SiteCareSiteCarePlan | null
+  place_label: string
+  title: string
+  offer_label: string | null
+  stage: SiteCareSiteStage
+  timeline: SiteCareTimelineStep[]
+  mails: SiteCareSheetMail[]
+  can_follow_up: boolean
+  scheduled_follow_up_label: string | null
 }
 
-export type SiteCareSiteCounts = {
-  total: number
-  with_email: number
-  to_fix: number
-  written: number
+export type SiteCareProofStatus = 'none' | 'pending' | 'ready' | 'failed'
+
+/** Answer of `GET /site-care/sites/{id}/proof`: the photograph that proves a hack, with the day it was taken. */
+export type SiteCareProof = {
+  status: SiteCareProofStatus
+  title: string | null
+  url: string | null
+  full_url: string | null
+  caption: string | null
 }
 
-export type SiteCareTradeFilter = {
-  key: string
-  label: string
-}
-
-/** Answer of `GET /site-care/sites`: the counts cover every site, `matching_count` the tab and filters asked. */
-export type SiteCareSiteListResponse = {
-  counts: SiteCareSiteCounts
-  tab_counts: Record<SiteCareSiteTab, number>
-  trades: SiteCareTradeFilter[]
-  matching_count: number
-  summary_line: string | null
-  writing_queue_label: string | null
-  watch_date_label: string | null
-  sites: SiteCareSiteListItem[]
-}
-
-/** Query of `GET /site-care/sites`; a null filter is left out of the request. */
-export type SiteCareSiteListQuery = {
-  tab: SiteCareSiteTab
-  trade: string | null
-  kind: SiteCareIssueKind | null
-  q: string | null
-  watch_date: string | null
-  limit: number
-  offset: number
-}
-
-export type SiteCareIssueKindFilter = {
-  kind: SiteCareIssueKind
-  label: string
-}
-
-export type SiteCareSiteTabLabel = {
-  key: SiteCareSiteTab
-  label: string
-}
-
-export type SiteCareSiteTabCount = SiteCareSiteTabLabel & {
-  count: number
+/** Body of `POST /site-care/sites/{id}/follow-up/send`: the one follow-up, as it was read. */
+export type SiteCareFollowUpPayload = {
+  subject: string
+  body: string
+  send_at: string | null
 }
 
 export type SiteCareSiteEmailUpdate = {

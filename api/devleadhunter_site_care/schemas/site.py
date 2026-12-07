@@ -3,8 +3,11 @@
 from __future__ import annotations
 
 from datetime import datetime
+from typing import Literal
 
 from pydantic import BaseModel, Field
+
+ContactStage = Literal["to_contact", "scheduled", "contacted", "other"]
 
 
 class SiteLead(BaseModel):
@@ -87,6 +90,59 @@ class SentMessageView(BaseModel):
     status_label: str
 
 
+class TimelineStep(BaseModel):
+    """
+    One step of what became of the emails of a site.
+
+    Attributes:
+        label: « Mail reçu », « Lien ouvert », « Pas encore de réponse ».
+        when_label: When it happened or will (« Samedi à 9 h »), None for a step that has no time.
+        state: ``done``, ``bad`` (the address refused the email) or ``waiting``.
+    """
+
+    label: str
+    when_label: str | None = None
+    state: Literal["done", "bad", "waiting"]
+
+
+class SheetMail(BaseModel):
+    """
+    An email of a site as it left, or as it waits for its time.
+
+    Attributes:
+        kind: ``first`` or ``followup``.
+        label: « Relance » over a follow-up, None over the first email.
+        recipient_email: Where it went.
+        subject: Its subject.
+        body: Its text, paragraphs separated by a blank line.
+    """
+
+    kind: str
+    label: str | None = None
+    recipient_email: str
+    subject: str
+    body: str
+
+
+class SiteProof(BaseModel):
+    """
+    The photograph that proves what was seen on a hacked site, with the day it was taken.
+
+    Attributes:
+        status: ``none`` (the site shows no proof), ``pending`` (being taken), ``ready`` or ``failed``.
+        title: What the photograph shows.
+        url: The top of the photographed page.
+        full_url: The whole page, None when only the top is kept.
+        caption: « Photo prise cette nuit à 2 h 14 ».
+    """
+
+    status: Literal["none", "pending", "ready", "failed"]
+    title: str | None = None
+    url: str | None = None
+    full_url: str | None = None
+    caption: str | None = None
+
+
 class CarePlanBrief(BaseModel):
     """The running care plan of a site."""
 
@@ -96,7 +152,13 @@ class CarePlanBrief(BaseModel):
 
 
 class SiteDetail(SiteListItem):
-    """The sheet of a site."""
+    """
+    The sheet of a site.
+
+    ``stage`` tells where the site stands: to write to (``to_contact``), its first email waiting for its time
+    (``scheduled``), or written to (``contacted``); ``other`` for a site that has nothing to write or no address.
+    ``timeline`` and ``mails`` are filled for ``scheduled`` and ``contacted`` only.
+    """
 
     email_source_label: str | None = None
     phone: str | None = None
@@ -119,6 +181,14 @@ class SiteDetail(SiteListItem):
     scheduled_message_label: str | None = None
     sent_messages: list[SentMessageView] = Field(default_factory=list)
     care_plan: CarePlanBrief | None = None
+    place_label: str = ""
+    title: str = ""
+    offer_label: str | None = None
+    stage: ContactStage = "other"
+    timeline: list[TimelineStep] = Field(default_factory=list[TimelineStep])
+    mails: list[SheetMail] = Field(default_factory=list[SheetMail])
+    can_follow_up: bool = False
+    scheduled_follow_up_label: str | None = None
 
 
 class SiteCounts(BaseModel):
@@ -175,6 +245,21 @@ class SiteSendBody(BaseModel):
     with_page_link: bool = False
     subject: str | None = Field(default=None, min_length=1, max_length=300)
     body: str | None = Field(default=None, min_length=1, max_length=12000)
+    send_at: datetime | None = None
+
+
+class SiteFollowUpBody(BaseModel):
+    """
+    The one follow-up of a site, as the owner read it.
+
+    Attributes:
+        subject: Its subject.
+        body: Its text, paragraphs separated by a blank line; it leaves as it is.
+        send_at: When to send it (naive UTC), None to send it now.
+    """
+
+    subject: str = Field(..., min_length=1, max_length=300)
+    body: str = Field(..., min_length=1, max_length=12000)
     send_at: datetime | None = None
 
 

@@ -46,7 +46,11 @@
           >
             Envoyer le rapport
           </SiteCareButton>
-          <SiteCareButton :to="`${SITE_CARE_SITES_PATH}/${planToReport.site_id}`" variant="secondary" class="w-full">
+          <SiteCareButton
+            :to="`${SITE_CARE_CONTACTED_PATH}/${planToReport.site_id}`"
+            variant="secondary"
+            class="w-full"
+          >
             Voir son site
           </SiteCareButton>
         </template>
@@ -67,7 +71,7 @@
         <SiteCareLinkCard
           v-for="carePlan in carePlanList.plans"
           :key="carePlan.id"
-          :to="`${SITE_CARE_SITES_PATH}/${carePlan.site_id}`"
+          :to="`${SITE_CARE_CONTACTED_PATH}/${carePlan.site_id}`"
         >
           <div class="mb-3">
             <span
@@ -126,7 +130,7 @@ import type { SiteCareTone } from '../../../types/SiteCareSite'
 import { computed, onMounted, ref } from 'vue'
 import { useToast } from '~/composables/useToast'
 import { SITE_CARE_TONE_CLASSES } from '../../../constants/siteCareLabels'
-import { SITE_CARE_SITES_PATH } from '../../../constants/siteCareModule'
+import { SITE_CARE_CONTACTED_PATH } from '../../../constants/siteCareModule'
 import { SiteCareService } from '../../../services/siteCareService'
 import { SiteCareBusinessLabels } from '../../../utils/siteCareBusinessLabels'
 

@@ -22,13 +22,9 @@ import type { RouteLocationRaw } from 'vue-router'
 import type { SiteCareWatchDate } from '../../types/SiteCareWatch'
 import type { SiteCareWatchDateCardProps } from '../../types/SiteCareWatchDateCard'
 import { computed } from 'vue'
-import {
-  SITE_CARE_SECTION_PATH,
-  SITE_CARE_SITES_PATH,
-  SITE_CARE_WATCH_DATE_QUERY_NAME,
-} from '../../constants/siteCareModule'
+import { SITE_CARE_ISSUE_QUERY_NAME, SITE_CARE_SITES_PATH } from '../../constants/siteCareModule'
 
-/** One date after which some sites will have a problem; opens its only site, else « Mes prospects » on its sites. */
+/** One date after which some sites will have a problem; opens its only site, else « À contacter » on its issue. */
 const props: SiteCareWatchDateCardProps = defineProps({
   watchDate: {
     type: Object as PropType<SiteCareWatchDate>,
@@ -40,6 +36,9 @@ const concernedSitesDestination: ComputedRef<RouteLocationRaw> = computed((): Ro
   if (props.watchDate.site_id !== null) {
     return `${SITE_CARE_SITES_PATH}/${props.watchDate.site_id}`
   }
-  return { path: SITE_CARE_SECTION_PATH, query: { tab: 'all', [SITE_CARE_WATCH_DATE_QUERY_NAME]: props.watchDate.key } }
+  if (props.watchDate.kind === 'ok' || props.watchDate.kind === 'review') {
+    return SITE_CARE_SITES_PATH
+  }
+  return { path: SITE_CARE_SITES_PATH, query: { [SITE_CARE_ISSUE_QUERY_NAME]: props.watchDate.kind } }
 })
 </script>

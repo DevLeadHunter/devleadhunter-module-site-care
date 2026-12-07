@@ -67,7 +67,7 @@ class WatchDateCard(BaseModel):
     One date after which some sites will have a problem.
 
     Attributes:
-        key: The date's key, which « Mes prospects » filters on (``?watch_date=``).
+        key: The date's key, which ``GET /site-care/sites`` filters on (``?watch_date=``).
         kind: The kind of issue, which picks the icon.
         kind_label: The word of the tag (« Mise à jour en retard »).
         tone: The colour of the tag.
@@ -75,7 +75,7 @@ class WatchDateCard(BaseModel):
         detail: What the date changes for its sites, without their count.
         countdown_label: How far the date is (« Dans 46 jours »).
         sites_label: How many sites, and how many can be written to (« 339 sites, dont 212 avec une adresse email »).
-        action_label: The wording of its link (« Voir ces 339 prospects »).
+        action_label: The wording of its link (« Voir ce prospect », « Voir les sites à contacter »).
         site_id: The single site concerned, None when there are several.
     """
 

@@ -1,6 +1,4 @@
 import type { ApiServerSentEvent } from '~/services/api'
-import type { NotificationCaseScreenshots } from '~/services/notificationsService'
-import type { EmailDraftChanges, EmailDraftListeners, EmailDraftSource } from '~/types/EmailDraft'
 import type { ModuleAssistantHome, ModuleAssistantPastExchange } from '~/types/ModuleAssistant'
 import type { SiteCareAssistantAnswer } from '../types/SiteCareAssistant'
 import type {
@@ -20,12 +18,20 @@ import type {
 import type { SiteCareSearch, SiteCareSearchCreatePayload, SiteCareSearchOptions } from '../types/SiteCareSearch'
 import type { SiteCareSettings } from '../types/SiteCareSettings'
 import type {
+  SiteCareFollowUpPayload,
+  SiteCareMailKind,
+  SiteCareProof,
   SiteCareSendPayload,
   SiteCareSiteDetail,
   SiteCareSiteEmailUpdate,
-  SiteCareSiteListQuery,
-  SiteCareSiteListResponse,
 } from '../types/SiteCareSite'
+import type {
+  SiteCareContacted,
+  SiteCareHome,
+  SiteCareToContact,
+  SiteCareToContactQuery,
+  SiteCareWritingBatch,
+} from '../types/SiteCareSiteLists'
 import type { SiteCareWatchResponse } from '../types/SiteCareWatch'
 import { ApiClient } from '~/services/api'
 
@@ -33,15 +39,57 @@ const SITE_CARE_API_BASE: string = '/api/v1/site-care'
 
 const API_CLIENT_FALLBACK_PREFIX: string = 'API request failed'
 
+const EMAIL_DRAFT_STREAM_PATHS: Record<SiteCareMailKind, string> = {
+  first: 'email-draft/stream',
+  followup: 'follow-up/draft/stream',
+}
+
 /** HTTP client of the site care module: the prospects' sites, the searches, the watch, the follow-ups, the settings. */
 export class SiteCareService {
   /**
-   * List the sites of one tab of « Mes prospects », with the counts of every tab.
-   * @param query - The tab, the filters and the window of rows asked.
-   * @returns The counts, the trades present and the rows.
+   * Read the home page: its blocks, each with its figure, what is new and its latest lines.
+   * @returns The blocks, and the note of a night whose search broke.
    */
-  static listSites(query: SiteCareSiteListQuery): Promise<SiteCareSiteListResponse> {
-    return ApiClient.get<SiteCareSiteListResponse>(`${SITE_CARE_API_BASE}/sites`, { params: query })
+  static getHome(): Promise<SiteCareHome> {
+    return ApiClient.get<SiteCareHome>(`${SITE_CARE_API_BASE}/home`)
+  }
+
+  /**
+   * Read one page of « À contacter », the most recent sites first.
+   * @param query - The type of issue, the words typed and the window of rows asked.
+   * @returns The rows, the choices of the selector and their counts.
+   */
+  static listToContact(query: SiteCareToContactQuery): Promise<SiteCareToContact> {
+    return ApiClient.get<SiteCareToContact>(`${SITE_CARE_API_BASE}/to-contact`, { params: query })
+  }
+
+  /**
+   * Read the most recent sites of a type of issue, whose emails are written in a row.
+   * @param issue - The type of issue.
+   * @param searchedWords - The words the list is narrowed to, null without any.
+   * @returns The sites, in the order their emails are read.
+   */
+  static getWritingBatch(issue: string, searchedWords: string | null): Promise<SiteCareWritingBatch> {
+    return ApiClient.get<SiteCareWritingBatch>(`${SITE_CARE_API_BASE}/writing-batch`, {
+      params: { issue, q: searchedWords },
+    })
+  }
+
+  /**
+   * Read the sites the assistant prepared, leaving out the ones that can no longer be written to.
+   * @param siteIds - The sites, in the order their emails are read.
+   * @returns The sites still to write to.
+   */
+  static getWritingBatchOfSites(siteIds: number[]): Promise<SiteCareWritingBatch> {
+    return ApiClient.post<SiteCareWritingBatch>(`${SITE_CARE_API_BASE}/writing-batch`, { site_ids: siteIds })
+  }
+
+  /**
+   * Read « Contactés »: the sites written to, grouped by what became of their email.
+   * @returns The groups that hold at least one site.
+   */
+  static listContacted(): Promise<SiteCareContacted> {
+    return ApiClient.get<SiteCareContacted>(`${SITE_CARE_API_BASE}/contacted`)
   }
 
   /**
@@ -103,8 +151,9 @@ export class SiteCareService {
   }
 
   /**
-   * Follow a site's first email while the AI writes it, word by word.
+   * Follow a site's email while the AI writes it, word by word.
    * @param siteId - The site.
+   * @param mailKind - Which of the two emails is written.
    * @param rewrite - The email the owner did not keep and why, or a new one asked; null for the one kept, else the first.
    * @param listeners - Told who it goes to, the text as it grows, then the email to read again.
    * @param signal - Stops following, and the writing with it.
@@ -113,13 +162,14 @@ export class SiteCareService {
    */
   static async followSiteEmailDraft(
     siteId: number,
+    mailKind: SiteCareMailKind,
     rewrite: SiteCareEmailDraftRewrite | SiteCareEmailDraftRenewal | null,
     listeners: SiteCareEmailDraftListeners,
     signal: AbortSignal,
   ): Promise<void> {
     let failureDetail: string | null = null
     await ApiClient.postEventStream(
-      `${SITE_CARE_API_BASE}/sites/${siteId}/email-draft/stream`,
+      `${SITE_CARE_API_BASE}/sites/${siteId}/${EMAIL_DRAFT_STREAM_PATHS[mailKind]}`,
       rewrite ?? {},
       (event: ApiServerSentEvent): void => {
         if (event.name === 'recipient') {
@@ -144,54 +194,39 @@ export class SiteCareService {
   }
 
   /**
-   * Keep the owner's changes to the email kept for a site, so its sheet shows them again.
-   * @param siteId - The site.
-   * @param email - The subject and the text as they were left.
-   * @returns A promise resolved once the changes are kept.
+   * Send the one follow-up of a site as it was read, now or at `send_at`: an email really leaves.
+   * @param siteId - The site already written to.
+   * @param payload - The follow-up and when it leaves.
+   * @returns The sheet once the follow-up is sent or planned.
+   * @throws Error carrying the reason, in plain words, when the API refuses the send (409).
    */
-  static async saveSiteEmailDraft(siteId: number, email: EmailDraftChanges): Promise<void> {
-    await ApiClient.put(`${SITE_CARE_API_BASE}/sites/${siteId}/email-draft`, email)
+  static sendFollowUp(siteId: number, payload: SiteCareFollowUpPayload): Promise<SiteCareSiteDetail> {
+    return ApiClient.post<SiteCareSiteDetail>(`${SITE_CARE_API_BASE}/sites/${siteId}/follow-up/send`, payload)
   }
 
   /**
-   * Where a site's first email is written by the AI, kept and sent, for the views that follow it.
+   * Call off the follow-up planned for a site.
    * @param siteId - The site.
-   * @param onSent - Given the sheet once the email left or was planned.
-   * @returns The site's email source.
+   * @returns The sheet, its follow-up back to be written.
+   * @throws Error carrying the reason when no follow-up waits to leave (409).
    */
-  static siteEmailSource(siteId: number, onSent: (sentSite: SiteCareSiteDetail) => void): EmailDraftSource {
-    return {
-      followDraft: (shouldRewrite: boolean, listeners: EmailDraftListeners, signal: AbortSignal): Promise<void> =>
-        SiteCareService.followSiteEmailDraft(siteId, shouldRewrite ? { rewrite: true } : null, listeners, signal),
-      saveDraft: (email: EmailDraftChanges): Promise<void> => SiteCareService.saveSiteEmailDraft(siteId, email),
-      send: async (email: EmailDraftChanges, sendAt: string | null): Promise<string> => {
-        const sentSite: SiteCareSiteDetail = await SiteCareService.sendMessage(siteId, {
-          with_page_link: true,
-          subject: email.subject,
-          body: email.body,
-          send_at: sendAt,
-        })
-        onSent(sentSite)
-        return sentSite.scheduled_message_label === null
-          ? `Mail envoyé à ${sentSite.email ?? sentSite.business_name}.`
-          : `Mail programmé pour ${sentSite.scheduled_message_label}.`
-      },
-    }
+  static cancelScheduledFollowUp(siteId: number): Promise<SiteCareSiteDetail> {
+    return ApiClient.delete<SiteCareSiteDetail>(`${SITE_CARE_API_BASE}/sites/${siteId}/follow-up/scheduled`)
   }
 
   /**
-   * Read the photographs of a site its sheet shows; they are taken in the background when needed.
+   * Read the photograph that proves what was seen on a hacked site; it is taken in the background when needed.
    * @param siteId - The site.
-   * @returns The photographs, or that they are being taken, or why none could be.
+   * @returns The photograph, or that it is being taken, or that the site shows none.
    */
-  static getSiteScreenshots(siteId: number): Promise<NotificationCaseScreenshots> {
-    return ApiClient.get<NotificationCaseScreenshots>(`${SITE_CARE_API_BASE}/sites/${siteId}/screenshots`)
+  static getSiteProof(siteId: number): Promise<SiteCareProof> {
+    return ApiClient.get<SiteCareProof>(`${SITE_CARE_API_BASE}/sites/${siteId}/proof`)
   }
 
   /**
-   * Take a site out of « Mes prospects ».
+   * Take a site out of every list.
    * @param siteId - The site to remove.
-   * @returns A promise resolved once the site left the list.
+   * @returns A promise resolved once the site left the lists.
    */
   static async removeSite(siteId: number): Promise<void> {
     await ApiClient.delete(`${SITE_CARE_API_BASE}/sites/${siteId}`)
