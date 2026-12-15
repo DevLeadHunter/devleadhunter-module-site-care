@@ -9,7 +9,7 @@ from __future__ import annotations
 import html
 import re
 from dataclasses import dataclass, field
-from datetime import datetime
+from datetime import date, datetime
 from urllib.parse import quote
 
 from core.product_modules.notification_detail import NotificationProblemPhotograph
@@ -102,11 +102,13 @@ class SiteSubject:
         business_name: The business.
         domain: The site's address without « www. ».
         page_url: The address of the page prepared for the owner.
+        checked_on: The day the site was last checked, which the page names.
     """
 
     business_name: str
     domain: str
     page_url: str
+    checked_on: date
 
 
 class SiteMessageWriter:
@@ -256,7 +258,8 @@ class SiteMessageWriter:
             "title": {"start": wording.title[0], "mark": wording.title[1], "end": wording.title[2]},
             "intro": (
                 f"Bonjour, {self._lower_first(self._introduction())} J’ai regardé votre site "
-                f"{self._subject.domain} comme le ferait un visiteur, sans rien y toucher."
+                f"{self._subject.domain} le {FrenchDates.full(self._subject.checked_on)} comme le ferait un "
+                "visiteur, sans rien y toucher."
             ),
             "seen": {"label": wording.seen_label, "lead": wording.seen_lead, "rest": wording.seen_rest},
             "changes": list(wording.changes),

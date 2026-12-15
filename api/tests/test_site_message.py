@@ -37,7 +37,9 @@ def _writer(reading: SiteReading, business_name: str = "Élagage Renaud", settin
         is_address_doubtful=reading.address_doubt is not None,
     )
     return SiteMessageWriter(
-        SiteSubject(business_name=business_name, domain="elagage-renaud.test", page_url=_PAGE_URL),
+        SiteSubject(
+            business_name=business_name, domain="elagage-renaud.test", page_url=_PAGE_URL, checked_on=CHECK_DAY.date()
+        ),
         summary,
         settings or _settings(),
     )

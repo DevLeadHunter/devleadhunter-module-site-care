@@ -47,6 +47,9 @@ class SiteCareSite(Base):
         page_open_count: How many times it was opened.
         email_draft: The first email the AI wrote for the site, as the owner left it, kept until it leaves.
         written_at: When the first message left.
+        first_message_page: The page prepared for its owner as it stood when the first message left: the link of
+            that message keeps showing it, whatever a later check finds. It is read again as a public page each
+            time, so a field added to that page later needs a default.
         last_email_log_id: The core's log of the last message sent.
         archived_at: When the owner took it out of the list.
     """
@@ -90,6 +93,7 @@ class SiteCareSite(Base):
 
     email_draft: Mapped[dict[str, Any] | None] = mapped_column(JSON, nullable=True)
     written_at: Mapped[datetime | None] = mapped_column(nullable=True)
+    first_message_page: Mapped[dict[str, Any] | None] = mapped_column(JSON, nullable=True)
     last_email_log_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
     archived_at: Mapped[datetime | None] = mapped_column(nullable=True)
     created_at: Mapped[datetime] = mapped_column(default=naive_utc_now, nullable=False)

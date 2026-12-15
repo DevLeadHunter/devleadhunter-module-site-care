@@ -747,6 +747,10 @@ sans `night_search` (une application d'avant la recherche de nuit) garde ce qui 
 
 `GET /site-care/public/pages/{slug}` → `PublicPage` ; 404 quand la page n'existe pas.
 
+Tant qu'aucun message n'est parti, la page suit le dernier contrôle du site. Quand le premier message part, elle est
+gardée telle quelle (`site_care_sites.first_message_page`) : le lien de ce message montre toujours ce que le message
+annonçait, même si un contrôle suivant ne retrouve plus le souci. L'introduction nomme le jour du contrôle.
+
 ```ts
 type PublicPage = {
   business_name: string

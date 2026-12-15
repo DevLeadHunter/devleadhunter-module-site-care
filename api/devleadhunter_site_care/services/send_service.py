@@ -52,6 +52,7 @@ from services.unsubscribe_service import unsubscribe_service
 from devleadhunter_site_care import MODULE_KEY
 from devleadhunter_site_care.models.sent_message import SiteCareSentMessage
 from devleadhunter_site_care.models.site import SiteCareSite
+from devleadhunter_site_care.services.owner_clock import OwnerClock
 from devleadhunter_site_care.services.owner_settings_service import OwnerSettings, owner_settings_service
 from devleadhunter_site_care.services.site_evidence import SiteEvidence
 from devleadhunter_site_care.services.site_message import OutgoingMessage, SiteMessageWriter, SiteSubject
@@ -107,10 +108,65 @@ class SendService:
             The writer, on the site's stored check.
         """
         return SiteMessageWriter(
-            SiteSubject(business_name=site.business_name, domain=site.host, page_url=self.page_url(site)),
+            SiteSubject(
+                business_name=site.business_name,
+                domain=site.host,
+                page_url=self.page_url(site),
+                checked_on=OwnerClock.local(site.checked_at).date(),
+            ),
             site_service.summary_of(site, settings.writing_rules),
             settings,
         )
+
+    def current_page_of(self, db: Session, site: SiteCareSite, settings: OwnerSettings) -> dict[str, object] | None:
+        """
+        The page prepared for a site's owner, as the site's check stands now.
+
+        Args:
+            db: Active database session.
+            site: The site.
+            settings: The owner's settings.
+
+        Returns:
+            The page's content, with the photograph of its proof when one was taken; None when no point leads the
+            site.
+        """
+        return self.writer_for(site, settings).page(
+            reply_address=self.reply_address(db, site),
+            problem_photograph=notification_detail_service.latest_problem_photograph(
+                db, user_id=site.user_id, module_key=MODULE_KEY, case_key=SiteEvidence.case_key(site)
+            ),
+        )
+
+    def shown_page_of(self, db: Session, site: SiteCareSite, settings: OwnerSettings) -> dict[str, object] | None:
+        """
+        The page a visitor of a site's link reads.
+
+        Args:
+            db: Active database session.
+            site: The site.
+            settings: The owner's settings.
+
+        Returns:
+            The page kept when the first message left, so the link of that message never changes with a later
+            check; the page of the check as it stands now for a site not written to yet, or written to before
+            pages were kept.
+        """
+        return site.first_message_page or self.current_page_of(db, site, settings)
+
+    def _page_to_keep(self, db: Session, site: SiteCareSite, settings: OwnerSettings) -> dict[str, object] | None:
+        """
+        The page of a site as its first message leaves, kept for the link of that message.
+
+        Returns:
+            None when the page cannot be written: the message already left and is recorded all the same, and its
+            link follows the site's check.
+        """
+        try:
+            return self.current_page_of(db, site, settings)
+        except Exception:
+            logger.warning("[SiteCare] the page of site %s was not kept with its first message", site.id, exc_info=True)
+            return None
 
     def first_message_refusal(self, db: Session, site: SiteCareSite, settings: OwnerSettings) -> str | None:
         """
@@ -696,6 +752,7 @@ class SendService:
         site.written_at = now
         site.last_email_log_id = email_log_id
         site.email_draft = None
+        site.first_message_page = self._page_to_keep(db, site, settings)
         db.add(
             SiteCareSentMessage(
                 user_id=site.user_id,

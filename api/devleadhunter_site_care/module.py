@@ -90,6 +90,7 @@ class SiteCareModule(ProductModule):
         "reread_site_care_unkept_map_businesses",
         "add_site_care_found_at",
         "add_site_care_sent_message_body",
+        "add_site_care_first_message_page",
     )
 
     def load(self) -> None:

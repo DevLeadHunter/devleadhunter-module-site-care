@@ -37,6 +37,7 @@ from services.prospect_email_writer import (
     ProspectEmailWriting,
 )
 
+from devleadhunter_site_care.catalog import PointState
 from devleadhunter_site_care.migrations import add_site_care_page_last_opened_at
 from devleadhunter_site_care.models.site import SiteCareSite
 from devleadhunter_site_care.models.watch_event import SiteCareWatchEvent
@@ -727,6 +728,51 @@ class TestPage:
         assert response.json()["business_name"] == "Jardins Guillot"
         assert response.json()["title"]["mark"] == "depuis 2022"
         assert client.get("/api/v1/site-care/public/pages/jardins-guillot").status_code == 404
+
+    @staticmethod
+    def _checked_again_with_nothing_left(db: Session, site_id: int) -> None:
+        """A later check of the site that finds nothing to tell anymore."""
+        site = db.get(SiteCareSite, site_id)
+        site.points = [{**point, "state": PointState.OK.value} for point in site.points]
+        site.lead_point, site.status = None, "ok"
+        db.commit()
+
+    def test_the_page_names_the_day_of_the_check(self, client: TestClient, site_to_write: dict[str, Any]) -> None:
+        slug = site_to_write["page_url"].rsplit("/", 1)[-1]
+
+        page = client.get(f"/api/v1/site-care/public/pages/{slug}").json()
+
+        assert (
+            "J’ai regardé votre site jardins-guillot.test le 11 novembre 2026 comme le ferait un visiteur"
+            in page["intro"]
+        )
+
+    def test_the_link_of_a_sent_message_keeps_showing_what_the_message_told(
+        self,
+        client: TestClient,
+        auth_headers: dict[str, str],
+        db: Session,
+        site_to_write: dict[str, Any],
+        sender_configured: list[dict[str, Any]],
+    ) -> None:
+        page_path = f"/api/v1/site-care/public/pages/{site_to_write['page_url'].rsplit('/', 1)[-1]}"
+        sent = client.post(f"{_SITES}/{site_to_write['id']}/send", json={}, headers=auth_headers)
+        assert sent.status_code == 200, sent.text
+        sent_page = client.get(page_path).json()
+
+        self._checked_again_with_nothing_left(db, site_to_write["id"])
+
+        assert sent_page["title"]["mark"] == "depuis 2022"
+        assert client.get(page_path).json() == sent_page
+
+    def test_the_page_of_a_site_never_written_to_follows_its_check(
+        self, client: TestClient, db: Session, site_to_write: dict[str, Any]
+    ) -> None:
+        self._checked_again_with_nothing_left(db, site_to_write["id"])
+
+        slug = site_to_write["page_url"].rsplit("/", 1)[-1]
+
+        assert client.get(f"/api/v1/site-care/public/pages/{slug}").status_code == 404
 
     @pytest.fixture
     def page_notifications(self, monkeypatch: pytest.MonkeyPatch) -> list[str]:
