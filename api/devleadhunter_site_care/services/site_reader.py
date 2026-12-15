@@ -30,6 +30,7 @@ import httpx
 from core.clock import naive_utc_now
 from services.prospect_search.trade_catalog import TradeCatalog, TradeProfile
 from services.public_url_guard import PublicOnlyAsyncTransport
+from services.text_normalizer import TextNormalizer
 from services.website_liveness_service import WebsiteLivenessService
 
 from devleadhunter_site_care.catalog import NOT_AN_OWN_SITE_HOSTS, OUTLET_LIST_PAGES, AddressDoubt
@@ -348,6 +349,20 @@ class SiteAddress:
     def bare_host(host: str) -> str:
         """The host without « www. », as a visitor names the site."""
         return host.removeprefix("www.")
+
+    @staticmethod
+    def folded_host(host: str) -> str:
+        """
+        A host the way the database compares two of them: neither capitals nor accents tell them apart.
+
+        Args:
+            host: A site's host.
+
+        Returns:
+            The host in lower case, its accents dropped (« café-guillot.test » → « cafe-guillot.test »): two hosts
+            with the same answer are one site to the database, which refuses to store the second.
+        """
+        return TextNormalizer.fold(host)
 
     @staticmethod
     def page_of(url: str) -> str:

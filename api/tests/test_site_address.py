@@ -60,3 +60,14 @@ class TestSiteAddress:
     def test_a_network_s_page_for_one_outlet_is_no_business_s_site(self, website: str) -> None:
         assert SiteAddress.is_an_outlet_page(website)
         assert not _is_own_site(website)
+
+    @pytest.mark.parametrize(
+        ("host", "folded_host"),
+        [
+            ("café-guillot.test", "cafe-guillot.test"),
+            ("Plomberie-Guillot.test", "plomberie-guillot.test"),
+            ("plomberie-guillot.test", "plomberie-guillot.test"),
+        ],
+    )
+    def test_two_hosts_an_accent_or_a_capital_apart_are_compared_as_one(self, host: str, folded_host: str) -> None:
+        assert SiteAddress.folded_host(host) == folded_host

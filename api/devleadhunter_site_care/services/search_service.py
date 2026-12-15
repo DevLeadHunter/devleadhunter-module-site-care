@@ -369,9 +369,12 @@ class SearchService:
         A network's outlet, a page on someone else's platform and a host already in the module are passed over.
         """
         wanted: int = min(self._BATCH_SIZE, search.requested_count - search.imported_count)
-        known_hosts: set[str] = set(
-            db.execute(select(SiteCareSite.host).where(SiteCareSite.user_id == search.user_id)).scalars()
-        )
+        known_hosts: set[str] = {
+            SiteAddress.folded_host(known_host)
+            for known_host in db.execute(
+                select(SiteCareSite.host).where(SiteCareSite.user_id == search.user_id)
+            ).scalars()
+        }
         batch: list[SiteToRead] = []
         while len(batch) < wanted:
             rows: list[ProspectSearchCandidate] = list(
@@ -388,13 +391,14 @@ class SearchService:
                 search.last_candidate_id = row.id
                 website: str = row.website or ""
                 host: str = SiteAddress.bare_host(SiteAddress.host_of(website))
+                folded_host: str = SiteAddress.folded_host(host)
                 if (
                     not host
-                    or host in known_hosts
+                    or folded_host in known_hosts
                     or not SiteAddress.is_own_site(website, host, row.name, row.trade, row.google_category)
                 ):
                     continue
-                known_hosts.add(host)
+                known_hosts.add(folded_host)
                 batch.append(
                     SiteToRead(
                         business_name=row.name,

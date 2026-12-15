@@ -2,12 +2,14 @@
 
 from __future__ import annotations
 
+import logging
 from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import datetime
 from typing import ClassVar
 
 from sqlalchemy import and_, select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from core.clock import naive_utc_now
@@ -21,6 +23,8 @@ from devleadhunter_site_care.services.open_map import ListedBusiness
 from devleadhunter_site_care.services.site_reader import SiteAddress
 from devleadhunter_site_care.services.site_service import site_service
 from devleadhunter_site_care.services.site_to_read import SiteToRead
+
+logger = logging.getLogger(__name__)
 
 
 @dataclass(frozen=True)
@@ -50,6 +54,7 @@ class MapBusinessService:
     """
 
     _HOSTS_COMPARED_TOGETHER: ClassVar[int] = 500
+    _BUSINESSES_STORED_TOGETHER: ClassVar[int] = 500
 
     @staticmethod
     def department_to_collect(search: SiteCareSearch) -> str | None:
@@ -85,12 +90,13 @@ class MapBusinessService:
             if SiteAddress.is_own_site(business.website, business.host, business.business_name, business.trade_label)
         ]
         known_hosts: set[str] = self._known_hosts(db, user_id, [business.host for business in own])
-        added_count: int = 0
+        new_rows: list[SiteCareMapBusiness] = []
         for business in own:
-            if business.host in known_hosts:
+            folded_host: str = SiteAddress.folded_host(business.host)
+            if folded_host in known_hosts:
                 continue
-            known_hosts.add(business.host)
-            db.add(
+            known_hosts.add(folded_host)
+            new_rows.append(
                 SiteCareMapBusiness(
                     user_id=user_id,
                     department=department,
@@ -107,8 +113,10 @@ class MapBusinessService:
                     longitude=business.longitude,
                 )
             )
-            added_count += 1
-        return added_count
+        return sum(
+            self._store_rows(db, new_rows[start : start + self._BUSINESSES_STORED_TOGETHER])
+            for start in range(0, len(new_rows), self._BUSINESSES_STORED_TOGETHER)
+        )
 
     def next_sites(self, db: Session, search: SiteCareSearch, wanted_count: int) -> list[SiteToRead]:
         """
@@ -146,7 +154,7 @@ class MapBusinessService:
             hosts_in_module: set[str] = self._hosts_in_module(db, search.user_id, [row.host for row in rows])
             for row in rows:
                 is_own_site: bool = SiteAddress.is_own_site(row.website, row.host, row.business_name, row.trade)
-                if row.host in hosts_in_module or not is_own_site:
+                if SiteAddress.folded_host(row.host) in hosts_in_module or not is_own_site:
                     row.read_at, row.was_kept = naive_utc_now(), False
                     continue
                 sites.append(
@@ -249,13 +257,46 @@ class MapBusinessService:
         profile: TradeProfile = TradeCatalog.resolve(trade_label)
         return trade_label if profile.is_generic else profile.key
 
+    @staticmethod
+    def _store_rows(db: Session, rows: list[SiteCareMapBusiness]) -> int:
+        """
+        Store some businesses together; when the database refuses one, store them one by one and leave it out.
+
+        Returns:
+            How many were stored: a business the database takes for a site it already has never costs the others
+            their place, nor the search its département.
+        """
+        try:
+            with db.begin_nested():
+                db.add_all(rows)
+            return len(rows)
+        except IntegrityError:
+            logger.warning("[SiteCare] a business of the open map was refused by the database: storing one by one")
+        stored_count: int = 0
+        for row in rows:
+            try:
+                with db.begin_nested():
+                    db.add(row)
+                stored_count += 1
+            except IntegrityError:
+                logger.warning(
+                    "[SiteCare] the open map's business on %s is left out: the database refused it", row.host
+                )
+        return stored_count
+
     def _known_hosts(self, db: Session, user_id: int, hosts: list[str]) -> set[str]:
-        """Among some hosts, those the owner already has: listed by the open map or in the module."""
+        """
+        Among some hosts, those the owner already has: listed by the open map or in the module.
+
+        Returns:
+            Those hosts folded, the way the database compares them.
+        """
         known: set[str] = set()
         for start in range(0, len(hosts), self._HOSTS_COMPARED_TOGETHER):
             compared: list[str] = hosts[start : start + self._HOSTS_COMPARED_TOGETHER]
             known.update(
-                db.execute(
+                SiteAddress.folded_host(listed_host)
+                for listed_host in db.execute(
                     select(SiteCareMapBusiness.host).where(
                         SiteCareMapBusiness.user_id == user_id, SiteCareMapBusiness.host.in_(compared)
                     )
@@ -266,12 +307,13 @@ class MapBusinessService:
 
     @staticmethod
     def _hosts_in_module(db: Session, user_id: int, hosts: list[str]) -> set[str]:
-        """Among some hosts, those of the owner's sites."""
-        return set(
-            db.execute(
+        """Among some hosts, those of the owner's sites, folded the way the database compares them."""
+        return {
+            SiteAddress.folded_host(site_host)
+            for site_host in db.execute(
                 select(SiteCareSite.host).where(SiteCareSite.user_id == user_id, SiteCareSite.host.in_(hosts))
             ).scalars()
-        )
+        }
 
 
 map_business_service = MapBusinessService()

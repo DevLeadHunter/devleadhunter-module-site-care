@@ -6,6 +6,7 @@ import asyncio
 from pathlib import Path
 from typing import Any
 
+import httpx
 import pytest
 from conftest import reading_of
 from fastapi.testclient import TestClient
@@ -18,6 +19,7 @@ from devleadhunter_site_care.catalog import BusinessFamily
 from devleadhunter_site_care.migrations import add_site_care_open_map_search
 from devleadhunter_site_care.models.map_business import SiteCareMapBusiness
 from devleadhunter_site_care.models.site import SiteCareSite
+from devleadhunter_site_care.services.map_business_service import map_business_service
 from devleadhunter_site_care.services.open_map import (
     OpenMapAnswer,
     OpenMapDirectory,
@@ -33,8 +35,8 @@ _EVERY_FAMILY: list[BusinessFamily] = list(BusinessFamily)
 
 
 def _answer(*businesses: dict[str, str]) -> str:
-    """The open map's answer for some objects: a header, then one tab-separated line per object."""
-    lines: list[str] = ["\t".join(OpenMapAnswer.COLUMNS)]
+    """The open map's answer for some objects: its header (« @type », « @id »…), then one tab-separated line each."""
+    lines: list[str] = ["\t".join(column.replace("::", "@") for column in OpenMapAnswer.COLUMNS)]
     for number, business in enumerate(businesses, start=1):
         cells: dict[str, str] = {"::type": "node", "::id": str(number), "::lat": "48.1", "::lon": "-1.6", **business}
         lines.append("\t".join(cells.get(column, "") for column in OpenMapAnswer.COLUMNS))
@@ -160,6 +162,74 @@ class TestAnswer:
         assert '["ref:INSEE"~"^(69D|69M)$"]' in query
         assert 'nwr["craft"]["website"](area.zone);nwr["craft"]["contact:website"](area.zone);' in query
         assert '"shop"]["website"' not in query
+
+
+class TestServers:
+    _FIRST_SERVER, _SECOND_SERVER = (httpx.URL(url).host for url in OpenMapDirectory._SERVER_URLS)
+
+    @staticmethod
+    def _ask(
+        monkeypatch: pytest.MonkeyPatch, answers: dict[str, list[httpx.Response]]
+    ) -> tuple[str, list[str], list[float]]:
+        """
+        Ask the open map with each server answering what a test gives it, in order.
+
+        Returns:
+            The answer taken, the servers asked in order, and the waits asked for (none is really made).
+        """
+        asked_hosts: list[str] = []
+        waits: list[float] = []
+
+        def answer(request: httpx.Request) -> httpx.Response:
+            asked_hosts.append(request.url.host)
+            return answers[request.url.host].pop(0)
+
+        async def no_wait(seconds: float) -> None:
+            waits.append(seconds)
+
+        monkeypatch.setattr(
+            OpenMapDirectory, "_new_client", lambda _self: httpx.AsyncClient(transport=httpx.MockTransport(answer))
+        )
+        monkeypatch.setattr(asyncio, "sleep", no_wait)
+        return asyncio.run(OpenMapDirectory()._answer_to("question")), asked_hosts, waits
+
+    def test_a_busy_server_hands_the_question_to_the_next_one(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        table: str = _answer(_plumber("Plomberie Guillot", "plomberie-guillot.test"))
+
+        answered, asked_hosts, waits = self._ask(
+            monkeypatch,
+            {
+                self._FIRST_SERVER: [httpx.Response(502, text="busy")],
+                self._SECOND_SERVER: [httpx.Response(200, text=table)],
+            },
+        )
+
+        assert answered == table
+        assert (asked_hosts, waits) == ([self._FIRST_SERVER, self._SECOND_SERVER], [])
+
+    def test_a_page_saying_the_data_is_down_is_no_answer(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        table: str = _answer(_plumber("Plomberie Guillot", "plomberie-guillot.test"))
+        error_page: httpx.Response = httpx.Response(200, text='<?xml version="1.0"?><html>runtime error</html>')
+
+        answered, asked_hosts, waits = self._ask(
+            monkeypatch,
+            {
+                self._FIRST_SERVER: [error_page, httpx.Response(200, text=table)],
+                self._SECOND_SERVER: [httpx.Response(504, text="timeout")],
+            },
+        )
+
+        assert answered == table
+        assert (asked_hosts, waits) == ([self._FIRST_SERVER, self._SECOND_SERVER, self._FIRST_SERVER], [20.0])
+
+    def test_no_server_answering_says_so(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        busy_at_every_round: dict[str, list[httpx.Response]] = {
+            server: [httpx.Response(429) for _ in range(OpenMapDirectory._ROUNDS)]
+            for server in (self._FIRST_SERVER, self._SECOND_SERVER)
+        }
+
+        with pytest.raises(OpenMapUnavailableError, match="HTTP 429"):
+            self._ask(monkeypatch, busy_at_every_round)
 
 
 @pytest.mark.usefixtures("site_care_module_switched_on", "background_sessions")
@@ -365,6 +435,56 @@ class TestOpenMapSearch:
         second = _run_search(client, auth_headers, departments=["35"], keep_rule="all", count=50)
 
         assert (second["checked_count"], second["imported_count"]) == (1, 1)
+
+    def test_two_sites_an_accent_apart_are_one_site_and_the_department_is_still_listed(
+        self,
+        client: TestClient,
+        auth_headers: dict[str, str],
+        db: Session,
+        open_map_answers: dict[str, str],
+        readings: dict[str, SiteReading],
+    ) -> None:
+        open_map_answers["75"] = _answer(
+            _plumber("Plomberie Guillot", "plomberie-cassée.test"),
+            _plumber("Plomberie Guillot", "plomberie-cassee.test"),
+            _plumber("Plomberie Hubert", "plomberie-hubert.test"),
+        )
+
+        search = _run_search(client, auth_headers, departments=["75"], keep_rule="all", count=50)
+
+        assert search["status"] == "completed"
+        assert sorted(db.execute(select(SiteCareMapBusiness.host)).scalars()) == [
+            "plomberie-cassée.test",
+            "plomberie-hubert.test",
+        ]
+
+    def test_a_business_the_database_refuses_never_costs_the_others_their_place(self, db: Session, owner: User) -> None:
+        def business_on(host: str) -> SiteCareMapBusiness:
+            return SiteCareMapBusiness(
+                user_id=owner.id,
+                department="75",
+                family="craft",
+                map_reference="node/1",
+                business_name="Plomberie Guillot",
+                website=f"https://{host}",
+                host=host,
+            )
+
+        stored_count: int = map_business_service._store_rows(
+            db,
+            [
+                business_on("plomberie-guillot.test"),
+                business_on("plomberie-guillot.test"),
+                business_on("plomberie-hubert.test"),
+            ],
+        )
+        db.commit()
+
+        assert stored_count == 2
+        assert sorted(db.execute(select(SiteCareMapBusiness.host)).scalars()) == [
+            "plomberie-guillot.test",
+            "plomberie-hubert.test",
+        ]
 
     def test_a_business_stored_with_an_email_address_as_its_site_is_never_read(
         self,
