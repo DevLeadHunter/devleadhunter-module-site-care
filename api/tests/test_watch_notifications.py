@@ -65,7 +65,12 @@ def site_answers(monkeypatch: pytest.MonkeyPatch) -> dict[str, SiteReading]:
 def _site_last_checked_a_month_ago(
     db: Session, owner: User, business_name: str, host: str, **first_check_facts: Any
 ) -> SiteCareSite:
-    """A site of the module whose only check, a month old, read a healthy home page but for ``first_check_facts``."""
+    """
+    A site of the module whose only check read a healthy home page but for ``first_check_facts``.
+
+    That check is a month older than the day the tests' readings are made on (:data:`CHECK_DAY`), so the watch never
+    takes a site it just read again before one still waiting.
+    """
     site = SiteCareSite(
         user_id=owner.id,
         business_name=business_name,
@@ -83,7 +88,7 @@ def _site_last_checked_a_month_ago(
             db, site, reading_of(host, **first_check_facts), owner_settings_service.get(db, owner.id)
         )
     )
-    site.checked_at = naive_utc_now() - timedelta(days=30)
+    site.checked_at = CHECK_DAY - timedelta(days=30)
     db.commit()
     return site
 
