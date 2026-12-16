@@ -14,6 +14,7 @@ from devleadhunter_site_care.services.email_away_from_site import (
     BusinessLookedFor,
     EmailAwayFromSite,
     EmailAwayFromSiteFinder,
+    EmailsCitedOnTheWeb,
     FacebookPageEmails,
 )
 
@@ -26,12 +27,15 @@ _HOME_PAGE: str = (
 
 
 class _Pages:
-    """Stands for the client pages go through: gives the pages it was told, and finds nothing by search."""
+    """Stands for the client pages go through: gives the pages and the search results it was told."""
 
     is_configured: bool = True
 
-    def __init__(self, html_by_url: dict[str, str]) -> None:
+    def __init__(
+        self, html_by_url: dict[str, str], results_by_query: dict[str, list[dict[str, str]]] | None = None
+    ) -> None:
         self._html_by_url: dict[str, str] = html_by_url
+        self._results_by_query: dict[str, list[dict[str, str]]] = results_by_query or {}
         self.searches: list[str] = []
         self.readings: list[str] = []
 
@@ -39,8 +43,10 @@ class _Pages:
         self.readings.append(url)
         return self._html_by_url.get(url, "")
 
-    async def google_parsed(self, query: str, **_options: object) -> None:
+    async def google_parsed(self, query: str, **_options: object) -> dict[str, list[dict[str, str]]] | None:
         self.searches.append(query)
+        results: list[dict[str, str]] | None = self._results_by_query.get(query)
+        return {"organic": results} if results is not None else None
 
 
 def _business() -> BusinessLookedFor:
@@ -101,7 +107,7 @@ def test_a_page_without_an_address_leaves_the_searches_of_the_core_to_look() -> 
 
     assert found is None
     assert pages.readings.count(_FACEBOOK_PAGE) == 2
-    assert pages.searches != []
+    assert any(query.startswith("site:facebook.com") for query in pages.searches)
 
 
 def test_an_address_whose_domain_receives_no_mail_is_left_out() -> None:
@@ -150,3 +156,36 @@ def test_the_page_of_a_namesake_found_by_a_search_is_not_read(monkeypatch: pytes
 
     assert asyncio.run(EmailAwayFromSiteFinder(pages).find(_business(), None)) is None
     assert pages.readings == []
+
+
+def test_an_address_of_the_site_s_domain_cited_by_another_page_is_taken_when_nothing_else_is_found(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    async def find(_self: ContactFinder, _facts: CandidateFacts, _trade: object) -> None:
+        return None
+
+    monkeypatch.setattr(ContactFinder, "find", find)
+    cited: list[dict[str, str]] = [
+        {
+            "link": "https://annuaire-ouest.test/paysagistes",
+            "title": "Annuaire des paysagistes",
+            "description": "Email : voisin@courriel-ouest.test",
+        },
+        {
+            "link": "https://www.facebook.com/jardinsguillot/posts/1",
+            "title": "Jardins Guillot",
+            "description": "Écrivez-nous à Contact@Jardins-Guillot.TEST pour un devis.",
+        },
+    ]
+    pages: _Pages = _Pages({}, {'"@jardins-guillot.test"': cited})
+
+    found: EmailAwayFromSite | None = asyncio.run(EmailAwayFromSiteFinder(pages).find(_business(), None))
+
+    assert found == EmailAwayFromSite(email="contact@jardins-guillot.test", source="search")
+
+
+def test_no_address_is_looked_for_under_a_domain_other_sites_share() -> None:
+    assert EmailsCitedOnTheWeb.query_for("https://www.jardins-guillot.test/") == '"@jardins-guillot.test"'
+    assert EmailsCitedOnTheWeb.query_for("https://jardins-guillot.pagesperso-ouest.test/") is None
+    assert EmailsCitedOnTheWeb.query_for("https://artisans-ouest.test/membres/jardins-guillot") is None
+    assert EmailsCitedOnTheWeb.query_for("https://gmail.com/") is None

@@ -334,6 +334,9 @@ class SiteAddress:
     """Reads the parts of a website address."""
 
     _LANGUAGE_PATH_SEGMENT: ClassVar[re.Pattern[str]] = re.compile(r"[a-z]{2}(?:[-_][a-z]{2})?")
+    _HOME_PAGE_PATHS: ClassVar[frozenset[str]] = frozenset(
+        {"", "fr", "en", "home", "accueil", "index.html", "index.php"}
+    )
 
     @staticmethod
     def host_of(website: str) -> str:
@@ -382,6 +385,20 @@ class SiteAddress:
         while segments and cls._LANGUAGE_PATH_SEGMENT.fullmatch(segments[0]):
             segments.pop(0)
         return len(segments) > 1 and segments[0] in OUTLET_LIST_PAGES
+
+    @classmethod
+    def is_a_home_page(cls, website: str) -> bool:
+        """
+        Whether an address leads to a site's home page, not to a page inside a site (« …/membres/guillot »).
+
+        Args:
+            website: The address, with or without its scheme.
+
+        Returns:
+            True when its path is empty or names the home page (« /fr/ », « /index.php »).
+        """
+        path: str = urlparse(website if "//" in website else f"https://{website}").path
+        return path.strip("/").lower() in cls._HOME_PAGE_PATHS
 
     @staticmethod
     def bare_host(host: str) -> str:

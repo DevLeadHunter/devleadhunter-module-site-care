@@ -89,9 +89,6 @@ class OpenMapAnswer:
         "tourism",
     )
     _BUSINESSES_ON_ONE_SITE_THAT_MAKE_A_NETWORK: ClassVar[int] = 3
-    _HOME_PAGE_PATHS: ClassVar[frozenset[str]] = frozenset(
-        {"", "fr", "en", "home", "accueil", "index.html", "index.php"}
-    )
 
     @classmethod
     def businesses_of(cls, answer: str, families: Sequence[BusinessFamily]) -> list[ListedBusiness]:
@@ -167,7 +164,7 @@ class OpenMapAnswer:
             return None
         website: str = address if "://" in address else f"https://{address}"
         parsed: ParseResult = urlparse(website)
-        if "." not in parsed.netloc or parsed.path.strip("/").lower() not in cls._HOME_PAGE_PATHS:
+        if "." not in parsed.netloc or not SiteAddress.is_a_home_page(website):
             return None
         return website[:500]
 

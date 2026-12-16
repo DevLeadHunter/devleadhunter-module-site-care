@@ -12,7 +12,7 @@ import asyncio
 import logging
 import re
 from dataclasses import dataclass
-from typing import ClassVar
+from typing import Any, ClassVar
 
 from enums.prospect_search import EmailProofLevel
 from enums.website_status import WebsiteStatus
@@ -20,8 +20,9 @@ from scrappers.brightdata_client import BrightDataClient
 from scrappers.facebook_page_urls import FacebookPageUrl
 from services.decision_maker.normalize import fold
 from services.prospect_search.candidate_facts import CandidateFacts
+from services.prospect_search.candidate_verifier import CandidateVerifier
 from services.prospect_search.contact_finder import ContactFinder, EmailDomainCheck
-from services.prospect_search.search_judge import search_judge
+from services.prospect_search.search_judge import SearchResultLine, search_judge
 from services.prospect_search.trade_catalog import TradeCatalog
 
 from devleadhunter_site_care.models.site import SiteCareSite
@@ -167,8 +168,45 @@ class FacebookPageEmails:
         return BusinessEmail.on_domain(emails, SiteAddress.mail_domain_of(site_host))
 
 
+class EmailsCitedOnTheWeb:
+    """Reads an address of a site's own domain that other pages cite: whoever holds the domain holds the address."""
+
+    @staticmethod
+    def query_for(website: str) -> str | None:
+        """
+        The search for the addresses of a site's domain.
+
+        Args:
+            website: The address of the business's site.
+
+        Returns:
+            « "@domain" », None when the site lives under a domain others share, or is a page inside another site.
+        """
+        host: str = SiteAddress.host_of(website)
+        domain: str = SiteAddress.mail_domain_of(host)
+        is_own_domain: bool = SiteAddress.bare_host(host) == domain and SiteAddress.is_a_home_page(website)
+        if not is_own_domain or domain in HomePageFacts.PUBLIC_MAILBOX_DOMAINS:
+            return None
+        return f'"@{domain}"'
+
+    @staticmethod
+    def of(results: list[SearchResultLine], host: str) -> str | None:
+        """
+        The business's address among those the results of the search cite.
+
+        Args:
+            results: The results Google gave.
+            host: The host of the business's site.
+
+        Returns:
+            The address of the site's domain to write to, None when no result cites one.
+        """
+        results_text: str = " ".join(result.text for result in results)
+        return BusinessEmail.on_domain(HomePageFacts.emails_in(results_text), SiteAddress.mail_domain_of(host))
+
+
 class EmailAwayFromSiteFinder:
-    """Looks for a business's address on its Facebook page, then by the core's contact searches."""
+    """Looks for a business's address on its Facebook page, by the core's contact searches, then where it is cited."""
 
     _SECONDS_PER_SITE: ClassVar[float] = 240.0
     _READINGS_OF_A_PAGE: ClassVar[int] = 2
@@ -232,12 +270,25 @@ class EmailAwayFromSiteFinder:
             return None
         if facts.email is not None and facts.email_proof_level != EmailProofLevel.GUESSED.value:
             return EmailAwayFromSite(email=facts.email, source="search")
-        if facts.facebook_url is None or facts.facebook_url == linked_page:
+        found_page: str | None = facts.facebook_url
+        if (
+            found_page is not None
+            and found_page != linked_page
+            and FacebookPageEmails.is_page_of(found_page, business.host, business.name)
+        ):
+            on_found_page: str | None = await self._email_of_facebook_page(found_page, business.host)
+            if on_found_page is not None:
+                return EmailAwayFromSite(email=on_found_page, source="facebook")
+        cited: str | None = await self._email_cited_on_the_web(business)
+        return EmailAwayFromSite(email=cited, source="search") if cited is not None else None
+
+    async def _email_cited_on_the_web(self, business: BusinessLookedFor) -> str | None:
+        """The address of the site's domain that the pages Google finds for it cite, None when none does."""
+        query: str | None = EmailsCitedOnTheWeb.query_for(business.website)
+        if query is None:
             return None
-        if not FacebookPageEmails.is_page_of(facts.facebook_url, business.host, business.name):
-            return None
-        on_found_page: str | None = await self._email_of_facebook_page(facts.facebook_url, business.host)
-        return EmailAwayFromSite(email=on_found_page, source="facebook") if on_found_page is not None else None
+        page: dict[str, Any] | None = await self._client.google_parsed(query, country=business.country)
+        return EmailsCitedOnTheWeb.of(CandidateVerifier.result_lines(page), business.host) if page else None
 
     async def _email_of_facebook_page(self, page_url: str, site_host: str) -> str | None:
         """

@@ -178,8 +178,9 @@ adresse au nom du site est gardée.
 Quand le site ne donne aucune adresse, « Chercher son email » regarde ailleurs (`EmailAwayFromSiteFinder`) : la page
 Facebook que le site lie, si elle porte le nom du site ou de l'entreprise (jamais celle de l'agence), puis les
 recherches du cœur (page Facebook de l'entreprise, recherche plus large jugée, numéro de téléphone dans les
-annuaires). La fiche dit d'où vient l'adresse : « Trouvée sur sa page Facebook » ou « Trouvée par une recherche sur
-Internet ». Ces lectures passent par Bright Data ; sans sa clé, rien n'est cherché hors du site.
+annuaires), puis Google pour « @domaine » : une adresse sur le domaine du site, citée par un annuaire ou une
+publication, est la sienne. La fiche dit d'où vient l'adresse : « Trouvée sur sa page Facebook » ou « Trouvée par une
+recherche sur Internet ». Ces lectures passent par Bright Data ; sans sa clé, rien n'est cherché hors du site.
 
 Avant qu'un premier mail parte ou soit programmé, le serveur de mail de l'adresse est interrogé (`mailbox_check.py`,
 sans rien envoyer) : s'il répond que la boîte n'existe pas, le mail est refusé avec sa raison. Un serveur qui ne
