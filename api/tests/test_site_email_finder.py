@@ -328,6 +328,21 @@ class TestSiteEmailFinder:
         assert _found(reader, has_mail_server=False) == "jardins.guillot@orange.fr"
         assert _found(reader) == _ADDRESS
 
+    def test_an_old_address_of_another_page_on_a_domain_that_receives_no_mail_is_passed_over(
+        self, domains_without_mail: set[str]
+    ) -> None:
+        reader = PagesServedFromMemory(
+            {
+                _HOME_URL: '<a href="/contact">Contact</a><a href="/mentions-legales">Mentions légales</a>',
+                f"{_HOME_URL}contact": "<p>contact@jardinsguillot.test</p>",
+                f"{_HOME_URL}mentions-legales": "<p>Éditeur : jardins.guillot@orange.fr</p>",
+            }
+        )
+
+        assert _found(reader) == "contact@jardinsguillot.test"
+        domains_without_mail.add("jardinsguillot.test")
+        assert _found(reader) == "jardins.guillot@orange.fr"
+
     def test_the_agency_that_signs_many_sites_is_looked_up_once_and_never_taken(self) -> None:
         other_home_url = "https://www.garage-jacquet.test/"
         reader = PagesServedFromMemory(

@@ -19,6 +19,8 @@ from html import unescape
 from typing import ClassVar
 from urllib.parse import unquote, urldefrag, urljoin
 
+from services.prospect_search.contact_finder import EmailDomainCheck
+
 from devleadhunter_site_care.services.site_reader import HomePageFacts, SiteAddress, SiteReader, SiteReading
 
 logger = logging.getLogger(__name__)
@@ -286,8 +288,8 @@ class SiteEmailFinder:
     """
     Looks for a business's address on its site, over a reader's open connections.
 
-    One finder serves the sites of a pass: it remembers where the domains it looked up lead, since the same agency
-    signs many sites.
+    One finder serves the sites of a pass: it remembers where the domains it looked up lead and whether they receive
+    mail, since the same agency signs many sites.
     """
 
     _USUAL_PAGE_PATHS: ClassVar[tuple[str, ...]] = ("/contact", "/mentions-legales", "/nous-contacter", "/contact.html")
@@ -301,6 +303,7 @@ class SiteEmailFinder:
         """
         self._reader: SiteReader = reader
         self._domain_reached_from: dict[str, str | None] = {}
+        self._domain_check: EmailDomainCheck = EmailDomainCheck()
 
     async def find(self, website: str, reading: SiteReading) -> str | None:
         """
@@ -327,7 +330,8 @@ class SiteEmailFinder:
         Read the home page, then the pages it links to, then the usual ones, and stop once the business's address shows.
 
         The linked pages are all read before choosing, so that the site's own address on its legal page wins over a
-        public mailbox on its contact page.
+        public mailbox on its contact page. An address on a domain that receives no mail is passed over: an old one
+        often stays on a page after its domain is gone.
         """
         host: str = SiteAddress.host_of(website)
         home_page: tuple[str, str] | None = await self._reader.read_home_page_html(website)
@@ -346,6 +350,7 @@ class SiteEmailFinder:
             for url in urls:
                 emails += await self._emails_of_page(url, read_pages)
             emails = reading.without_addresses_that_receive_no_mail(emails)
+            emails = [email for email in emails if await self._domain_check.receives_mail(email)]
             found: str | None = BusinessEmail.among(emails, host, host_on_another_domain)
             if found is not None:
                 return found
