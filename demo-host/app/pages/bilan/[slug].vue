@@ -26,6 +26,7 @@ import { ApiRefusalUtils } from '~/utils/ApiRefusalUtils'
 import { DemoBeaconUtils } from '~/utils/DemoBeaconUtils'
 
 const PAGE_NOT_FOUND_STATUS: number = 404
+const PUNCTUATION_AFTER_SLUG: RegExp = /[^a-z0-9-]+$/
 
 const route: ReturnType<typeof useRoute> = useRoute()
 const config: ReturnType<typeof useRuntimeConfig> = useRuntimeConfig()
@@ -57,11 +58,11 @@ const pageTitle: ComputedRef<string> = computed((): string => {
 })
 
 /**
- * The page's slug, as the address names it.
+ * The page's slug, without the full stop a sentence can leave after the address in a message.
  * @returns The slug.
  */
 function routeSlug(): string {
-  return String(route.params.slug ?? '')
+  return String(route.params.slug ?? '').replace(PUNCTUATION_AFTER_SLUG, '')
 }
 
 /**

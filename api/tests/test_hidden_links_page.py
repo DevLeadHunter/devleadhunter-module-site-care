@@ -18,6 +18,11 @@ _HACKED_HOME_PAGE: str = (
     '<p style="display:none">Rien à voir.</p>'
     '<a href="https://www.jardins-guillot.test/contact">Contact</a></body></html>'
 )
+_HIDDEN_LINK: str = '<a href="https://bahis.example/" style="position: absolute; top: -9999px">casino siteleri</a>'
+_HOME_PAGE_OF_HIDDEN_LINKS: str = (
+    "<html><head><title>Jardins Guillot</title></head>"
+    f'<body class="home"><h1>Jardins Guillot</h1><p>{_HIDDEN_LINK}</p><footer>{_HIDDEN_LINK}</footer></body></html>'
+)
 
 
 def test_the_hidden_block_of_a_gambling_link_is_found_once_with_its_content() -> None:
@@ -39,6 +44,7 @@ def test_the_page_frames_the_hidden_content_alone_and_runs_nothing() -> None:
     assert '<meta http-equiv="Content-Security-Policy" content="script-src \'none\'">' in page_html
     assert f'<base href="{_SITE_URL}">' in page_html
     assert '<meta name="robots" content="noindex, nofollow">' in page_html
+    assert "a[href]::after{content:' → ' attr(href)" in page_html
 
 
 def test_a_hacked_site_gives_its_page_and_a_cleaned_one_none(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -54,3 +60,15 @@ def test_a_hacked_site_gives_its_page_and_a_cleaned_one_none(monkeypatch: pytest
 
     assert hacked_page is not None and _HIDDEN_CONTENT in hacked_page
     assert cleaned_page is None
+
+
+def test_a_link_hidden_by_its_own_style_is_shown_whole_and_once(monkeypatch: pytest.MonkeyPatch) -> None:
+    async def home_page_served(reader: SiteReader, website: str) -> tuple[str, str]:
+        return _HOME_PAGE_OF_HIDDEN_LINKS, _SITE_URL
+
+    monkeypatch.setattr(SiteReader, "read_home_page_html", home_page_served)
+
+    page_html: str | None = asyncio.run(HiddenLinksPage().build(_SITE_URL))
+
+    assert page_html is not None
+    assert f'<div class="dlh-revealed__content"><p>{_HIDDEN_LINK}</p></div></section>' in page_html

@@ -780,6 +780,13 @@ class TestWhatIsToldOfASign:
         evidence = SiteEvidence.of(site, google_point)
         google_view = SiteEvidence.problem_view_of(google_point)
         hidden_view = SiteEvidence.problem_view_of(hidden_point)
+        posts_view = SiteEvidence.problem_view_of(posts_point)
+        robots_file_view = SiteEvidence.problem_view_of(
+            _hack_point(HackSign(kind=HackSignKind.SPAM_SITEMAPS.value, details=["14 plans de site"]))
+        )
+        signature_view = SiteEvidence.problem_view_of(
+            _hack_point(HackSign(kind=HackSignKind.SIGNED_BY_HACKER.value, details=["Hacked by"]))
+        )
 
         assert (evidence[0].title, evidence[0].items) == (
             "Une page que le site ne montre qu’à Google",
@@ -787,7 +794,9 @@ class TestWhatIsToldOfASign:
         )
         assert google_view is not None and google_view.data["view"] == SiteEvidence.GOOGLE_VIEW
         assert hidden_view is not None and hidden_view.label == SiteEvidence.HIDDEN_LINKS_VIEW_LABEL
-        assert SiteEvidence.problem_view_of(posts_point) is None
+        assert posts_view is not None and posts_view.data["view"] == SiteEvidence.SPAM_POSTS_VIEW
+        assert robots_file_view is not None and robots_file_view.data["view"] == SiteEvidence.SPAM_SITEMAPS_VIEW
+        assert signature_view is None
 
 
 class TestSomeoneElseSSite:

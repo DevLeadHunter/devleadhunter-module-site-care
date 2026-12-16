@@ -26,7 +26,7 @@ vend deux choses : une correction à prix fixe et un suivi mensuel.
 | Assistant (`/dashboard/site-care/assistant`) | Le bouton central de la barre du bas. Une conversation sur les sites, en mots simples : chaque réponse montre ses trois premières lignes (qui ouvrent la fiche) et, quand il y a des mails à écrire, le bouton qui ouvre la série (« Écrire les mails de ces 4 sites »). Les questions proposées mènent toutes quelque part : « Écris à 10 sites piratés » (avec le nombre de sites qui restent, et absente quand il n'en reste aucun), les sites pas à jour de la semaine, qui a ouvert son mail, le nombre de sites par type de souci. Les conversations sont gardées par le cœur, rangées par jour, avec une recherche dans leurs questions, leurs réponses et les sites qu'elles citent ; « Nouvelle » en commence une autre. |
 | Clients en suivi (`/dashboard/site-care/care-plans`) | Les clients en suivi mensuel ; le rapport du mois à envoyer est en tête. |
 | Réglages (`/dashboard/settings/site-care`) | Quatre onglets : les prix, quand écrire (avec le métier qui suit « Je suis … » dans le message), les points regardés, la recherche de nuit. Le nom, le site et la photo viennent du profil, commun à tous les modules. |
-| Page pour le prospect (`/bilan/<adresse>` sur l'hôte des démos) | Ce qui a été vu sur son site, en clair. Pour un site piraté, la photo du bloc caché prise pour la notification, et une vérification que tout le monde peut faire (Ctrl + F sur un mot que seul le texte caché contient). Facultative : le message part sans lien, sauf demande. |
+| Page pour le prospect (`/bilan/<adresse>` sur l'hôte des démos) | Ce qui a été vu sur son site, en clair. Pour un site piraté, la photo du problème prise pour la notification, avec une légende qui dit ce qu'elle montre, et une vérification que tout le monde peut faire (Ctrl + F sur un mot que seul le texte caché contient). Facultative : le message part sans lien, sauf demande. |
 
 ### D'où viennent les entreprises
 
@@ -127,7 +127,8 @@ Un doute n'est pas retenu quand le visiteur n'a pas reçu le site lui-même (pag
 pare-feu) : la page servie à Google peut alors être celle de l'entreprise. Le modèle de langage du cœur dit si ce
 qui a été trouvé n'a rien à voir avec l'entreprise (`services/hack_judge.py`, 300 questions au plus par lancement du
 processus) ; sans réponse, le doute est gardé avec la lecture et n'est jamais dit au propriétaire. Chaque signe a sa preuve : la recherche « site:domaine » dans Google, Ctrl + F, l'adresse
-de l'article, le fichier `robots.txt`, et une photo de ce qui est caché ou de ce que Google reçoit.
+de l'article, le fichier `robots.txt`, et une photo de ce qui est caché, de ce que Google reçoit, des articles
+publiés ou des lignes ajoutées à `robots.txt`.
 
 Un piratage ne quitte pas une fiche sur une seule lecture : quand la relecture d'un site trouvé piraté ne le montre
 plus, le site est relu une seconde fois dans la foulée (un fichier que le serveur refuse une fois ne suffit pas).

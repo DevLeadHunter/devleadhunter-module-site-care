@@ -2,13 +2,16 @@
 
 from __future__ import annotations
 
+import pytest
 from conftest import CHECK_DAY, reading_of
 
-from devleadhunter_site_care.catalog import CorrectionKey
+from core.product_modules.notification_detail import NotificationProblemPhotograph
+
+from devleadhunter_site_care.catalog import CorrectionKey, HackSignKind
 from devleadhunter_site_care.services.owner_settings_service import OwnerSettings, Presenter
 from devleadhunter_site_care.services.site_message import Money, OutgoingMessage, SiteMessageWriter, SiteSubject
 from devleadhunter_site_care.services.site_points import SitePointReader
-from devleadhunter_site_care.services.site_reader import SiteReading
+from devleadhunter_site_care.services.site_reader import HackSign, SiteReading
 from devleadhunter_site_care.services.site_summary import SiteSummarizer
 
 _PAGE_URL = "https://demo.example.com/bilan/elagage-renaud-1a2b3c4d"
@@ -69,6 +72,17 @@ class TestFirstMessage:
         assert message is not None
         assert message.paragraphs[3].endswith(f"Tout est noté sur cette page : {_PAGE_URL}")
         assert f'<a href="{_PAGE_URL}">{_PAGE_URL}</a>' in message.body_html
+
+    def test_the_full_stop_after_an_address_stays_out_of_its_link(self) -> None:
+        message = OutgoingMessage.of_text(
+            "Votre site",
+            f"Tout est expliqué ici : {_PAGE_URL}. Transmettez ce mail à qui gère votre site ({_PAGE_URL}).",
+        )
+
+        assert message.body_html == (
+            f'<p>Tout est expliqué ici : <a href="{_PAGE_URL}">{_PAGE_URL}</a>. Transmettez ce mail à qui gère votre '
+            f'site (<a href="{_PAGE_URL}">{_PAGE_URL}</a>).</p>'
+        )
 
     def test_the_owner_s_price_is_the_one_written(self) -> None:
         settings = _settings()
@@ -184,3 +198,71 @@ class TestHackedPage:
             "Transmettez cette page à la personne qui s’occupe de votre site : elle retrouvera le bloc caché dans le "
             "code de la page d’accueil."
         ]
+
+    @pytest.mark.parametrize(
+        ("hacked_site", "caption"),
+        [
+            (
+                {"gambling_links": ["bahis.example"], "has_hidden_gambling_link": True},
+                "Le bloc caché dans votre page d’accueil, tel que je l’ai trouvé le 11 novembre 2026. Les liens vers "
+                "des sites de jeux d’argent sont surlignés en rouge.",
+            ),
+            (
+                {"hack_signs": [HackSign(kind=HackSignKind.HIDDEN_LINKS.value, details=["« replica » → m.example"])]},
+                "Le bloc caché dans votre page d’accueil, tel que je l’ai trouvé le 11 novembre 2026. Ses liens sont "
+                "surlignés en rouge.",
+            ),
+            (
+                {"hack_signs": [HackSign(kind=HackSignKind.HIDDEN_TEXT.value, details=["Montres de luxe"])]},
+                "Le bloc caché dans votre page d’accueil, tel que je l’ai trouvé le 11 novembre 2026.",
+            ),
+            (
+                {"hack_signs": [HackSign(kind=HackSignKind.OTHER_PAGE_FOR_GOOGLE.value, details=["Montres"])]},
+                "Ce que votre site montre à Google, tel que je l’ai trouvé le 11 novembre 2026. Vos visiteurs ne "
+                "voient pas cette page.",
+            ),
+            (
+                {"hack_signs": [HackSign(kind=HackSignKind.GHOST_PAGE_FOR_GOOGLE.value, details=["Montres"])]},
+                "Une page que votre site montre à Google, telle que je l’ai trouvée le 11 novembre 2026. Vos "
+                "visiteurs ne la voient pas.",
+            ),
+            (
+                {"hack_signs": [HackSign(kind=HackSignKind.SPAM_POSTS.value, details=["« Casinos » → x.test/c/"])]},
+                "Des articles publiés sur votre site, tels que je les ai trouvés le 11 novembre 2026, chacun avec "
+                "son adresse.",
+            ),
+            (
+                {"hack_signs": [HackSign(kind=HackSignKind.SPAM_SITEMAPS.value, details=["14 plans de site"])]},
+                "Les lignes ajoutées au fichier robots.txt de votre site, telles que je les ai trouvées le "
+                "11 novembre 2026.",
+            ),
+        ],
+    )
+    def test_the_caption_of_the_photograph_says_what_it_shows(
+        self, hacked_site: dict[str, object], caption: str
+    ) -> None:
+        photograph = NotificationProblemPhotograph(
+            url="https://bucket.example/p.webp", full_url=None, taken_at=CHECK_DAY
+        )
+
+        page = _writer(reading_of(**hacked_site)).page(reply_address=None, problem_photograph=photograph)
+
+        assert page is not None
+        assert page["proof_photo"] == {
+            "url": "https://bucket.example/p.webp",
+            "full_url": "https://bucket.example/p.webp",
+            "caption": caption,
+        }
+
+    def test_a_hack_that_no_photograph_shows_gets_none_on_its_page(self) -> None:
+        photograph = NotificationProblemPhotograph(
+            url="https://bucket.example/p.webp", full_url=None, taken_at=CHECK_DAY
+        )
+        signed_by_its_hacker = HackSign(kind=HackSignKind.SIGNED_BY_HACKER.value, details=["Hacked by"])
+
+        page = _writer(reading_of(hack_signs=[signed_by_its_hacker])).page(
+            reply_address=None, problem_photograph=photograph
+        )
+
+        assert page is not None
+        assert page["proof_photo"] is None

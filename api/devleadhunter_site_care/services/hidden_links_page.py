@@ -21,9 +21,10 @@ class HiddenLinksPage:
 
     FRAME_TITLE: ClassVar[str] = "Caché dans la page d’accueil de {host}"
     FRAME_LEAD: ClassVar[str] = (
-        "Ce bloc est dans le code de la page, mais son style le cache. Les liens qu’il contient sont surlignés "
-        "en rouge."
+        "Ce bloc est dans le code de la page, mais son style le cache. Ses liens sont en rouge, chacun suivi de "
+        "l’adresse où il mène."
     )
+    _LINK_OPENING_TAG: ClassVar[re.Pattern[str]] = re.compile(r"<a\s", re.IGNORECASE)
     _SCRIPT_TAG: ClassVar[re.Pattern[str]] = re.compile(r"<script\b.*?</script\s*>", re.IGNORECASE | re.DOTALL)
     _FRAME_STYLE: ClassVar[str] = (
         "body{margin:0;background:#fff}"
@@ -43,7 +44,8 @@ class HiddenLinksPage:
         "font-weight:700!important;margin:0 0 8px!important}"
         "#dlh-revealed p{margin:0 0 10px!important}"
         "#dlh-revealed a{color:#b91c1c!important;background:#fee2e2!important;font-weight:700!important;"
-        "text-decoration:underline!important;padding:0 2px!important}"
+        "text-decoration:underline!important;padding:0 2px!important;overflow-wrap:anywhere!important}"
+        "#dlh-revealed a[href]::after{content:' → ' attr(href);font-weight:400}"
     )
 
     @classmethod
@@ -98,15 +100,24 @@ class HiddenLinksPage:
         )
         if not blocks:
             return None
-        hidden_contents: list[str] = [page_html[block.content_start : block.content_end] for block in blocks]
+        hidden_contents: list[str] = list(dict.fromkeys(self._shown(page_html, block) for block in blocks))
         return self.render(hidden_contents, host=host, page_url=page_url)
+
+    @classmethod
+    def _shown(cls, page_html: str, block: HiddenBlock) -> str:
+        """What the frame shows of a hidden block: its content, or the whole link when the link itself is hidden."""
+        content: str = page_html[block.content_start : block.content_end]
+        opening_tag: str = page_html[block.start : block.content_start]
+        if cls._LINK_OPENING_TAG.match(opening_tag) is None:
+            return content
+        return f"<p>{opening_tag}{content}</a></p>"
 
     def render(self, hidden_contents: list[str], *, host: str, page_url: str) -> str:
         """
         The page showing hidden blocks of a home page, framed and in view.
 
         Args:
-            hidden_contents: The content of each hidden block, as the site serves it.
+            hidden_contents: What each hidden block holds, as the site serves it.
             host: The site's host, named in the frame's title.
             page_url: The address the home page was served from, which the blocks' addresses resolve against.
 
@@ -114,13 +125,29 @@ class HiddenLinksPage:
             The page's HTML, without scripts.
         """
         contents_html: str = "".join(self.without_scripts(content) for content in hidden_contents)
+        return self.framed(self.FRAME_TITLE.format(host=host), self.FRAME_LEAD, contents_html, page_url=page_url)
+
+    @classmethod
+    def framed(cls, title: str, lead: str, contents_html: str, *, page_url: str) -> str:
+        """
+        A page made to be photographed: contents in a red frame, under a title and a sentence, their links in red.
+
+        Args:
+            title: The frame's title.
+            lead: The sentence under it.
+            contents_html: What the frame shows, as HTML in which nothing runs.
+            page_url: The address the contents' own addresses resolve against.
+
+        Returns:
+            The page's HTML.
+        """
         return (
             '<!doctype html><html lang="fr"><head><meta charset="utf-8">'
-            f"{self.harmless_head_tags(page_url)}"
-            f"<style>{self._FRAME_STYLE}</style></head><body>"
+            f"{cls.harmless_head_tags(page_url)}"
+            f"<style>{cls._FRAME_STYLE}</style></head><body>"
             '<section id="dlh-revealed">'
-            f'<p class="dlh-revealed__title">{html.escape(self.FRAME_TITLE.format(host=host))}</p>'
-            f'<p class="dlh-revealed__lead">{self.FRAME_LEAD}</p>'
+            f'<p class="dlh-revealed__title">{html.escape(title)}</p>'
+            f'<p class="dlh-revealed__lead">{html.escape(lead)}</p>'
             f'<div class="dlh-revealed__content">{contents_html}</div>'
             "</section></body></html>"
         )

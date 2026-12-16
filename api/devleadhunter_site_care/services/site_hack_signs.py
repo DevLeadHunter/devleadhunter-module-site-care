@@ -661,6 +661,19 @@ class HackSignFacts:
         )
 
     @classmethod
+    def spam_sitemap_lines(cls, robots_file: str) -> list[str]:
+        """
+        The lines of ``robots.txt`` that announce the site maps of a hack, as the file writes them.
+
+        Args:
+            robots_file: The file's text.
+
+        Returns:
+            The lines, in the file's order.
+        """
+        return [line.group(0).strip() for line in cls._SPAM_SITEMAP.finditer(robots_file)]
+
+    @classmethod
     def spam_posts_sign(cls, feed: str, home_page: ShownPage, read_at: datetime) -> HackSign | None:
         """
         The sign of posts a hack published on the site.
@@ -699,6 +712,21 @@ class HackSignFacts:
             is_sure=False,
             compared_with=home_page.excerpt,
         )
+
+    @classmethod
+    def posts_still_in_feed(cls, feed: str, told_posts: list[str]) -> list[str]:
+        """
+        Those of the posts a sheet tells of that the site's feed still lists.
+
+        Args:
+            feed: The site's feed (RSS), as it is now.
+            told_posts: The posts as their sign told them: title, then address.
+
+        Returns:
+            Those posts, as told and in the same order.
+        """
+        listed_posts: set[str] = {post.title_and_address for post in cls._feed_posts(feed)}
+        return [post for post in told_posts if post in listed_posts]
 
     @classmethod
     def _feed_posts(cls, feed: str) -> list[FeedPost]:

@@ -749,7 +749,9 @@ sans `night_search` (une application d'avant la recherche de nuit) garde ce qui 
 
 Tant qu'aucun message n'est parti, la page suit le dernier contrôle du site. Quand le premier message part, elle est
 gardée telle quelle (`site_care_sites.first_message_page`) : le lien de ce message montre toujours ce que le message
-annonçait, même si un contrôle suivant ne retrouve plus le souci. L'introduction nomme le jour du contrôle.
+annonçait, même si un contrôle suivant ne retrouve plus le souci. L'introduction nomme le jour du contrôle. La page
+gardée lit sa propre copie de la photo de la preuve (`services/kept_proof_photo.py`) : le cœur efface la sienne quand
+il la reprend. Une photo prise pour un autre problème du site (le signe du piratage a changé) n'est pas montrée.
 
 ```ts
 type PublicPage = {

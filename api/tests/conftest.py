@@ -9,6 +9,7 @@ site: a check is given the reading it would have made.
 """
 
 from collections.abc import Iterator
+from dataclasses import replace
 from datetime import datetime, timedelta
 from types import SimpleNamespace
 from typing import Any
@@ -30,6 +31,7 @@ from schemas.notification import NotificationScreenshotsOut
 from services.auth_service import AuthService
 from services.case_screenshots_service import CaseScreenshotsService
 from services.product_module_service import product_module_service
+from services.r2_storage_service import r2_storage
 from tests.conftest import *  # noqa: F403
 
 from devleadhunter_site_care.catalog import BusinessFamily
@@ -104,7 +106,8 @@ def proof_photographs(monkeypatch: pytest.MonkeyPatch) -> dict[str, Any]:
     Returns:
         ``photograph``: what the core hands when the proof of a case is asked for on the spot (a test sets it to None
         for a photograph that cannot be taken); ``asked``: the cases it was asked for on the spot; ``started``: the
-        cases whose photographs were started in the background.
+        cases whose photographs were started in the background; ``copied``: the photographs of the bucket
+        (``bucket.example``) copied for a page to keep.
     """
     photographs: dict[str, Any] = {
         "photograph": NotificationProblemPhotograph(
@@ -112,20 +115,29 @@ def proof_photographs(monkeypatch: pytest.MonkeyPatch) -> dict[str, Any]:
         ),
         "asked": [],
         "started": [],
+        "copied": [],
     }
 
     async def problem_photograph_now(
         _self: CaseScreenshotsService, _db: Session, **case: Any
     ) -> NotificationProblemPhotograph | None:
         photographs["asked"].append(case["case_key"])
-        return photographs["photograph"]
+        photograph: NotificationProblemPhotograph | None = photographs["photograph"]
+        return replace(photograph, label=case["problem_view"].label) if photograph is not None else None
 
     async def page_screenshots(_self: CaseScreenshotsService, _db: Session, **case: Any) -> NotificationScreenshotsOut:
         photographs["started"].append(case["case_key"])
         return NotificationScreenshotsOut(status="pending")
 
+    def copy_public_object(url: str, key: str) -> str:
+        if not url.startswith("https://bucket.example/"):
+            raise ValueError(f"{url} n’est pas un fichier du bucket")
+        photographs["copied"].append(url)
+        return f"https://bucket.example/{key}"
+
     monkeypatch.setattr(CaseScreenshotsService, "problem_photograph_now", problem_photograph_now)
     monkeypatch.setattr(CaseScreenshotsService, "page_screenshots", page_screenshots)
+    monkeypatch.setattr(r2_storage, "copy_public_object", copy_public_object)
     return photographs
 
 

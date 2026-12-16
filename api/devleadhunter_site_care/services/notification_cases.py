@@ -41,6 +41,8 @@ from devleadhunter_site_care.services.site_points import FrenchDates, SitePoint
 from devleadhunter_site_care.services.site_service import SiteCareError, site_service
 from devleadhunter_site_care.services.site_summary import SiteSummary
 from devleadhunter_site_care.services.site_views import site_views
+from devleadhunter_site_care.services.spam_posts_page import spam_posts_page
+from devleadhunter_site_care.services.spam_sitemaps_page import spam_sitemaps_page
 
 
 class NotificationKind:
@@ -187,7 +189,8 @@ class SiteNotificationCases:
 
     async def problem_page(self, website_url: str, problem_view: NotificationProblemView) -> str | None:
         """
-        The page the core photographs to show a case's problem: what the home page hides, or what Google is shown.
+        The page the core photographs to show a case's problem: what the home page hides, what Google is shown,
+        the posts a hack published, or the site maps it announces in ``robots.txt``.
 
         Args:
             website_url: The site of the case.
@@ -200,6 +203,13 @@ class SiteNotificationCases:
             return None
         if problem_view.data.get("view") == SiteEvidence.GOOGLE_VIEW:
             return await google_view_page.build(website_url)
+        if problem_view.data.get("view") == SiteEvidence.SPAM_POSTS_VIEW:
+            told_posts: object = problem_view.data.get("posts")
+            return await spam_posts_page.build(
+                website_url, [str(post) for post in told_posts] if isinstance(told_posts, list) else []
+            )
+        if problem_view.data.get("view") == SiteEvidence.SPAM_SITEMAPS_VIEW:
+            return await spam_sitemaps_page.build(website_url)
         return await hidden_links_page.build(website_url)
 
     def _notified_site(self, db: Session, notification: StoredNotification) -> _NotifiedSite | None:

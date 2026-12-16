@@ -14,7 +14,7 @@ from urllib.parse import quote
 
 from core.product_modules.notification_detail import NotificationProblemPhotograph
 
-from devleadhunter_site_care.catalog import POINT_BY_KEY, CorrectionKey, PointKey
+from devleadhunter_site_care.catalog import POINT_BY_KEY, CorrectionKey, HackSignKind, PointKey
 from devleadhunter_site_care.services.owner_settings_service import OwnerSettings, Presenter
 from devleadhunter_site_care.services.site_points import FrenchDates, SitePoint
 from devleadhunter_site_care.services.site_summary import SiteSummary
@@ -22,7 +22,8 @@ from devleadhunter_site_care.services.site_wording import LeadWording, LeadWordi
 
 _OFFER_NOTE_FIXED: str = "Une seule fois. Vous payez après la correction."
 _OFFER_NOTE_QUOTED: str = "Je vous donne le prix avant de commencer. Vous payez après la correction."
-_URL_PATTERN: re.Pattern[str] = re.compile(r"https?://[^\s<]+")
+# A web address in a sentence, without the punctuation that follows it.
+_URL_PATTERN: re.Pattern[str] = re.compile(r"https?://[^\s<]*[^\s<.,;:!?)»]")
 _REPLY_PREFIXES_PATTERN: re.Pattern[str] = re.compile(r"^(re\s*:\s*)+", re.IGNORECASE)
 # What reassures an owner before a correction: on his site itself, or on the settings of his domain name.
 _SITE_REASSURANCES: tuple[str, ...] = (
@@ -35,6 +36,29 @@ _DOMAIN_REASSURANCES: tuple[str, ...] = (
     "Vos e-mails continuent d’arriver pendant le réglage.",
     "Je vous explique ce que j’ai changé.",
 )
+_HIDDEN_BLOCK_PHOTO_CAPTION: str = "Le bloc caché dans votre page d’accueil, tel que je l’ai trouvé le {found_on}."
+_GAMBLING_LINKS_PHOTO_CAPTION: str = (
+    f"{_HIDDEN_BLOCK_PHOTO_CAPTION} Les liens vers des sites de jeux d’argent sont surlignés en rouge."
+)
+# What the photograph of a hacked site's problem shows, by the sign of its hack.
+_PROOF_PHOTO_CAPTIONS: dict[str, str] = {
+    HackSignKind.OTHER_PAGE_FOR_GOOGLE.value: (
+        "Ce que votre site montre à Google, tel que je l’ai trouvé le {found_on}. Vos visiteurs ne voient pas cette "
+        "page."
+    ),
+    HackSignKind.GHOST_PAGE_FOR_GOOGLE.value: (
+        "Une page que votre site montre à Google, telle que je l’ai trouvée le {found_on}. Vos visiteurs ne la "
+        "voient pas."
+    ),
+    HackSignKind.SPAM_POSTS.value: (
+        "Des articles publiés sur votre site, tels que je les ai trouvés le {found_on}, chacun avec son adresse."
+    ),
+    HackSignKind.SPAM_SITEMAPS.value: (
+        "Les lignes ajoutées au fichier robots.txt de votre site, telles que je les ai trouvées le {found_on}."
+    ),
+    HackSignKind.HIDDEN_LINKS.value: f"{_HIDDEN_BLOCK_PHOTO_CAPTION} Ses liens sont surlignés en rouge.",
+    HackSignKind.HIDDEN_TEXT.value: _HIDDEN_BLOCK_PHOTO_CAPTION,
+}
 
 
 class Money:
@@ -237,7 +261,7 @@ class SiteMessageWriter:
 
         Args:
             reply_address: Where « Me répondre » writes to, None when no address is known yet.
-            problem_photograph: The core's photograph of the hidden links of a hacked site, shown as the proof.
+            problem_photograph: The core's photograph of the problem of a hacked site, shown as the proof.
 
         Returns:
             The page's content, or None when no point leads the site.
@@ -297,17 +321,17 @@ class SiteMessageWriter:
 
     @staticmethod
     def _proof_photo(lead: SitePoint, photograph: NotificationProblemPhotograph | None) -> dict[str, str] | None:
-        """The photograph of a hacked site's hidden links, with its caption; None for any other lead or none taken."""
+        """The photograph of a hacked site's problem, captioned by what it shows; None for another lead or none."""
         if photograph is None or lead.key != PointKey.HACKED:
+            return None
+        sign: object = lead.data.get("sign")
+        caption: str | None = _GAMBLING_LINKS_PHOTO_CAPTION if sign is None else _PROOF_PHOTO_CAPTIONS.get(str(sign))
+        if caption is None:
             return None
         return {
             "url": photograph.url,
             "full_url": photograph.full_url or photograph.url,
-            "caption": (
-                "Le bloc caché dans votre page d’accueil, tel que je l’ai trouvé le "
-                f"{FrenchDates.full(photograph.taken_at.date())}. Les liens vers des sites de jeux d’argent sont "
-                "surlignés en rouge."
-            ),
+            "caption": caption.format(found_on=FrenchDates.full(photograph.taken_at.date())),
         }
 
     def _introduction(self) -> str:

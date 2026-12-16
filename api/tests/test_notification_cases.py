@@ -11,6 +11,7 @@ import pytest
 from conftest import reading_of
 from fastapi import Response
 from sqlalchemy import select
+from sqlalchemy.engine import Engine
 from sqlalchemy.orm import Session
 
 from core.product_modules.notification_detail import (
@@ -24,16 +25,22 @@ from core.product_modules.notification_detail import (
 from models.notification import Notification
 from models.prospect_db import ProspectDB
 from models.user import User
+from services.case_screenshots_service import CaseScreenshotsService
 
+from devleadhunter_site_care.catalog import PointKey
+from devleadhunter_site_care.migrations import keep_site_care_first_message_photographs
 from devleadhunter_site_care.models.sent_message import SiteCareSentMessage
 from devleadhunter_site_care.models.site import SiteCareSite
 from devleadhunter_site_care.module import SiteCareModule
 from devleadhunter_site_care.routes.public_pages import get_public_page
 from devleadhunter_site_care.schemas.public_page import PublicPage
 from devleadhunter_site_care.services.owner_settings_service import owner_settings_service
+from devleadhunter_site_care.services.site_evidence import SiteEvidence
 from devleadhunter_site_care.services.site_reader import HiddenGamblingLink
 from devleadhunter_site_care.services.site_service import site_service
 from devleadhunter_site_care.services.site_views import site_views
+from devleadhunter_site_care.services.spam_posts_page import SpamPostsPage
+from devleadhunter_site_care.services.spam_sitemaps_page import SpamSitemapsPage
 
 _TAG: str = "🛠️ Entretien de sites"
 _RAISED_AT: datetime = datetime(2026, 11, 28, 14, 43)
@@ -91,6 +98,36 @@ def _notification(site: SiteCareSite, body: str, payload: dict[str, Any] | None 
 
 
 _HACKED_BODY: str = "site piraté. Des liens cachés vers des casinos sont apparus sur sa page d’accueil."
+
+
+def _notified_with_a_photograph(db: Session, owner: User, site: SiteCareSite, problem_label: str) -> None:
+    """A notification of a hacked site, whose problem the core photographed under that name."""
+    db.add(
+        Notification(
+            user_id=owner.id,
+            category="site-care",
+            level="warning",
+            title=site.business_name,
+            body=f"{_TAG} · {_HACKED_BODY}",
+            url=f"/dashboard/site-care/sites/{site.id}",
+            attachments={
+                f"site-{site.id}": {
+                    "status": "ready",
+                    "version": CaseScreenshotsService.CAPTURE_VERSION,
+                    "started_at": "2026-11-28T22:00:00",
+                    "items": [
+                        {
+                            "view": "problem",
+                            "label": problem_label,
+                            "url": "https://bucket.example/problem.webp",
+                            "full_url": "https://bucket.example/problem-full.webp",
+                        }
+                    ],
+                }
+            },
+        )
+    )
+    db.commit()
 
 
 @pytest.mark.usefixtures("site_care_module_switched_on")
@@ -220,6 +257,42 @@ class TestTheNotificationOfASite:
         )
 
         assert page_html is None
+
+    def test_published_posts_and_planted_site_maps_are_photographed_on_their_own_pages(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        told_post: str = "« Best Online Casinos » → https://www.jardins-guillot.test/best-casinos/"
+        pages_asked: list[tuple[str, ...]] = []
+
+        async def posts_page_built(page: SpamPostsPage, website_url: str, told_posts: list[str]) -> str:
+            pages_asked.append(("posts", website_url, *told_posts))
+            return "<html>articles</html>"
+
+        async def site_maps_page_built(page: SpamSitemapsPage, website_url: str) -> str:
+            pages_asked.append(("site maps", website_url))
+            return "<html>robots.txt</html>"
+
+        monkeypatch.setattr(SpamPostsPage, "build", posts_page_built)
+        monkeypatch.setattr(SpamSitemapsPage, "build", site_maps_page_built)
+        posts_view = NotificationProblemView(
+            label=SiteEvidence.SPAM_POSTS_VIEW_LABEL,
+            data={"point_key": PointKey.HACKED.value, "view": SiteEvidence.SPAM_POSTS_VIEW, "posts": [told_post]},
+        )
+        site_maps_view = NotificationProblemView(
+            label=SiteEvidence.SPAM_SITEMAPS_VIEW_LABEL,
+            data={"point_key": PointKey.HACKED.value, "view": SiteEvidence.SPAM_SITEMAPS_VIEW},
+        )
+
+        pages_html: list[str | None] = [
+            asyncio.run(SiteCareModule().notification_problem_page("https://www.jardins-guillot.test/", view))
+            for view in (posts_view, site_maps_view)
+        ]
+
+        assert pages_html == ["<html>articles</html>", "<html>robots.txt</html>"]
+        assert pages_asked == [
+            ("posts", "https://www.jardins-guillot.test/", told_post),
+            ("site maps", "https://www.jardins-guillot.test/"),
+        ]
 
 
 @pytest.mark.usefixtures("site_care_module_switched_on")
@@ -424,30 +497,7 @@ class TestTheHackedSiteWithAnOldVersion:
             has_hidden_gambling_link=True,
             hidden_gambling_word="casino",
         )
-        db.add(
-            Notification(
-                user_id=owner.id,
-                category="site-care",
-                level="warning",
-                title=site.business_name,
-                body=f"{_TAG} · {_HACKED_BODY}",
-                url=f"/dashboard/site-care/sites/{site.id}",
-                attachments={
-                    f"site-{site.id}": {
-                        "status": "ready",
-                        "started_at": "2026-11-28T22:00:00",
-                        "items": [
-                            {
-                                "view": "problem",
-                                "url": "https://bucket.example/problem.webp",
-                                "full_url": "https://bucket.example/problem-full.webp",
-                            }
-                        ],
-                    }
-                },
-            )
-        )
-        db.commit()
+        _notified_with_a_photograph(db, owner, site, SiteEvidence.HIDDEN_LINKS_VIEW_LABEL)
 
         page: PublicPage = asyncio.run(get_public_page(site.page_slug, Response(), db))
 
@@ -460,3 +510,99 @@ class TestTheHackedSiteWithAnOldVersion:
         assert page.proof_steps[1] == (
             "Appuyez en même temps sur les touches Ctrl et F (⌘ et F sur un Mac), puis tapez « casino »."
         )
+
+    def test_the_page_leaves_out_a_photograph_taken_of_another_problem(self, db: Session, owner: User) -> None:
+        site = _site(
+            db,
+            owner,
+            "Bellanger Électricité",
+            "bellanger-electricite.test",
+            gambling_links=["bahis.example"],
+            has_hidden_gambling_link=True,
+        )
+        _notified_with_a_photograph(db, owner, site, SiteEvidence.SPAM_POSTS_VIEW_LABEL)
+
+        page: PublicPage = asyncio.run(get_public_page(site.page_slug, Response(), db))
+
+        assert page.proof_photo is None
+
+    def test_the_page_kept_with_a_first_message_reads_its_own_copy_of_the_photograph(
+        self,
+        db: Session,
+        owner: User,
+        sender_configured: list[dict[str, Any]],
+        proof_photographs: dict[str, Any],
+    ) -> None:
+        site = _site(
+            db,
+            owner,
+            "Bellanger Électricité",
+            "bellanger-electricite.test",
+            gambling_links=["bahis.example"],
+            has_hidden_gambling_link=True,
+        )
+        _give_a_prospect(db, site)
+        _notified_with_a_photograph(db, owner, site, SiteEvidence.HIDDEN_LINKS_VIEW_LABEL)
+        kept_folder: str = f"https://bucket.example/images/cases/site-care/{owner.id}/kept/site-{site.id}-problem-"
+
+        asyncio.run(
+            SiteCareModule().send_notification_email(
+                db,
+                _notification(site, _HACKED_BODY),
+                f"site-{site.id}",
+                subject="Des liens cachés sur votre site",
+                body=f"Bonjour,\n\nTout est noté ici : http://localhost:3001/bilan/{site.page_slug}\n\nBonne journée,",
+            )
+        )
+        page: PublicPage = asyncio.run(get_public_page(site.page_slug, Response(), db))
+
+        assert len(sender_configured) == 1
+        assert page.proof_photo is not None
+        assert page.proof_photo.url.startswith(kept_folder) and page.proof_photo.full_url.startswith(kept_folder)
+        assert page.proof_photo.url != page.proof_photo.full_url
+        assert proof_photographs["copied"] == [
+            "https://bucket.example/problem.webp",
+            "https://bucket.example/problem-full.webp",
+        ]
+
+    def test_the_pages_kept_before_get_their_own_copy_of_the_photograph_once(
+        self, db: Session, owner: User, engine: Engine, proof_photographs: dict[str, Any]
+    ) -> None:
+        in_the_bucket = _site(db, owner, "Bellanger Électricité", "bellanger-electricite.test")
+        elsewhere = _site(db, owner, "Jardins Guillot", "jardins-guillot.test")
+        without_a_photograph = _site(db, owner, "Élagage Renaud", "elagage-renaud.test")
+        in_the_bucket.first_message_page = {
+            "domain": "bellanger-electricite.test",
+            "proof_photo": {
+                "url": "https://bucket.example/problem.webp",
+                "full_url": "https://bucket.example/problem.webp",
+                "caption": "Le bloc caché dans votre page d’accueil.",
+            },
+        }
+        elsewhere.first_message_page = {
+            "proof_photo": {
+                "url": "https://photos.example/problem.webp",
+                "full_url": "https://photos.example/problem.webp",
+                "caption": "Le bloc caché dans votre page d’accueil.",
+            }
+        }
+        without_a_photograph.first_message_page = {"domain": "elagage-renaud.test", "proof_photo": None}
+        db.commit()
+
+        keep_site_care_first_message_photographs.run_migration(engine)
+        keep_site_care_first_message_photographs.run_migration(engine)
+
+        for site in (in_the_bucket, elsewhere, without_a_photograph):
+            db.refresh(site)
+        kept_photo: dict[str, str] = in_the_bucket.first_message_page["proof_photo"]
+        assert proof_photographs["copied"] == ["https://bucket.example/problem.webp"]
+        assert kept_photo["url"] == kept_photo["full_url"]
+        assert kept_photo["url"].startswith(
+            f"https://bucket.example/images/cases/site-care/{owner.id}/kept/site-{in_the_bucket.id}-problem-"
+        )
+        assert (in_the_bucket.first_message_page["domain"], kept_photo["caption"]) == (
+            "bellanger-electricite.test",
+            "Le bloc caché dans votre page d’accueil.",
+        )
+        assert elsewhere.first_message_page["proof_photo"]["url"] == "https://photos.example/problem.webp"
+        assert without_a_photograph.first_message_page == {"domain": "elagage-renaud.test", "proof_photo": None}

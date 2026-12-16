@@ -81,7 +81,7 @@
           <img
             class="block h-auto w-full"
             :src="props.page.proof_photo.url"
-            :alt="`Le bloc caché dans la page d’accueil de ${props.page.domain}`"
+            :alt="props.page.proof_photo.caption"
             width="1350"
             height="900"
             loading="lazy"

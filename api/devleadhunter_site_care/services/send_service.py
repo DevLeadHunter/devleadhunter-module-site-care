@@ -12,6 +12,7 @@ first, and the message stays when the site no longer shows all its sheet told.
 
 from __future__ import annotations
 
+import asyncio
 import logging
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
@@ -22,7 +23,7 @@ from sqlalchemy.orm import Session
 
 from core.clock import naive_utc_now
 from core.config import settings as core_settings
-from core.product_modules.notification_detail import NotificationProblemView
+from core.product_modules.notification_detail import NotificationProblemPhotograph, NotificationProblemView
 from enums.scheduled_email_status import ScheduledEmailStatus
 from enums.source import Source
 from enums.website_status import WebsiteStatus
@@ -53,6 +54,7 @@ from services.unsubscribe_service import unsubscribe_service
 from devleadhunter_site_care import MODULE_KEY
 from devleadhunter_site_care.models.sent_message import SiteCareSentMessage
 from devleadhunter_site_care.models.site import SiteCareSite
+from devleadhunter_site_care.services.kept_proof_photo import KeptProofPhoto
 from devleadhunter_site_care.services.owner_clock import OwnerClock
 from devleadhunter_site_care.services.owner_settings_service import OwnerSettings, owner_settings_service
 from devleadhunter_site_care.services.site_evidence import SiteEvidence
@@ -142,14 +144,13 @@ class SendService:
             settings: The owner's settings.
 
         Returns:
-            The page's content, with the photograph of its proof when one was taken; None when no point leads the
-            site.
+            The page's content, with the photograph of its proof when one was taken of the problem as it stands
+            now; None when no point leads the site.
         """
+        problem_view: NotificationProblemView | None = self._problem_view_of(site, settings)
         return self.writer_for(site, settings).page(
             reply_address=self.reply_address(db, site),
-            problem_photograph=notification_detail_service.latest_problem_photograph(
-                db, user_id=site.user_id, module_key=MODULE_KEY, case_key=SiteEvidence.case_key(site)
-            ),
+            problem_photograph=self._photograph_of(db, site, problem_view) if problem_view is not None else None,
         )
 
     def shown_page_of(self, db: Session, site: SiteCareSite, settings: OwnerSettings) -> dict[str, object] | None:
@@ -181,6 +182,21 @@ class SendService:
         except Exception:
             logger.warning("[SiteCare] the page of site %s was not kept with its first message", site.id, exc_info=True)
             return None
+
+    async def _keep_proof_photo(self, db: Session, site: SiteCareSite) -> None:
+        """Give the page kept with a first message its own copy of the photograph of its proof (never raises)."""
+        page: dict[str, object] = site.first_message_page or {}
+        proof_photo: object = page.get("proof_photo")
+        if not isinstance(proof_photo, dict):
+            return
+        try:
+            kept_photo: dict[str, str] = await asyncio.to_thread(
+                KeptProofPhoto.of, proof_photo, user_id=site.user_id, case_key=SiteEvidence.case_key(site)
+            )
+            site.first_message_page = {**page, "proof_photo": kept_photo}
+            db.commit()
+        except Exception:
+            logger.warning("[SiteCare] the page of site %s keeps the core's photograph", site.id, exc_info=True)
 
     def first_message_refusal(self, db: Session, site: SiteCareSite, settings: OwnerSettings) -> str | None:
         """
@@ -297,19 +313,13 @@ class SendService:
         problem_view: NotificationProblemView | None = self._problem_view_of(site, settings)
         if problem_view is None:
             return
-        case_key: str = SiteEvidence.case_key(site)
-        if (
-            notification_detail_service.latest_problem_photograph(
-                db, user_id=site.user_id, module_key=MODULE_KEY, case_key=case_key
-            )
-            is not None
-        ):
+        if self._photograph_of(db, site, problem_view) is not None:
             return
         photograph: object | None = await case_screenshots_service.problem_photograph_now(
             db,
             user_id=site.user_id,
             module_key=MODULE_KEY,
-            case_key=case_key,
+            case_key=SiteEvidence.case_key(site),
             website_url=site.website,
             problem_view=problem_view,
             patience=patience,
@@ -317,6 +327,19 @@ class SendService:
         db.refresh(site)
         if photograph is None:
             raise SiteCareError(self.MISSING_PROOF_REFUSAL)
+
+    @staticmethod
+    def _photograph_of(
+        db: Session, site: SiteCareSite, problem_view: NotificationProblemView
+    ) -> NotificationProblemPhotograph | None:
+        """The core's newest photograph of a site's problem as it stands now, None when it took none of it."""
+        return notification_detail_service.latest_problem_photograph(
+            db,
+            user_id=site.user_id,
+            module_key=MODULE_KEY,
+            case_key=SiteEvidence.case_key(site),
+            problem_view=problem_view,
+        )
 
     @staticmethod
     def _problem_view_of(site: SiteCareSite, settings: OwnerSettings) -> NotificationProblemView | None:
@@ -852,6 +875,7 @@ class SendService:
             )
         )
         db.commit()
+        await self._keep_proof_photo(db, site)
         self._hold_back_campaigns(db, prospect.id)
         activity_log_service.record(
             category=ACTIVITY_CATEGORY,

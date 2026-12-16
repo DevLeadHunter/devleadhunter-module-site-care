@@ -19,6 +19,10 @@ class SiteEvidence:
     HIDDEN_LINKS_VIEW_LABEL: ClassVar[str] = "Ce qui est caché dans la page d’accueil"
     GOOGLE_VIEW_LABEL: ClassVar[str] = "Ce que le site montre à Google"
     GOOGLE_VIEW: ClassVar[str] = "shown_to_google"
+    SPAM_POSTS_VIEW_LABEL: ClassVar[str] = "Les articles publiés sur le site"
+    SPAM_POSTS_VIEW: ClassVar[str] = "spam_posts"
+    SPAM_SITEMAPS_VIEW_LABEL: ClassVar[str] = "Les lignes ajoutées à son fichier robots.txt"
+    SPAM_SITEMAPS_VIEW: ClassVar[str] = "spam_sitemaps"
     _SIGN_EVIDENCE_TITLES: ClassVar[dict[HackSignKind, str]] = {
         HackSignKind.OTHER_PAGE_FOR_GOOGLE: "Ce que le site montre à Google à la place de sa page d’accueil",
         HackSignKind.GHOST_PAGE_FOR_GOOGLE: "Une page que le site ne montre qu’à Google",
@@ -91,7 +95,8 @@ class SiteEvidence:
     @classmethod
     def problem_view_of(cls, point: SitePoint | None) -> NotificationProblemView | None:
         """
-        What the core photographs to show a point's problem: what a hacked site hides, or shows to Google alone.
+        What the core photographs to show a point's problem: what a hacked site hides, shows to Google alone,
+        publishes that its business did not write, or announces to Google in its ``robots.txt``.
 
         Args:
             point: The point, None when the site has none to show.
@@ -105,6 +110,16 @@ class SiteEvidence:
         if sign in cls._SIGNS_SHOWN_TO_GOOGLE:
             return NotificationProblemView(
                 label=cls.GOOGLE_VIEW_LABEL, data={"point_key": point.key.value, "view": cls.GOOGLE_VIEW}
+            )
+        if sign == HackSignKind.SPAM_POSTS.value:
+            return NotificationProblemView(
+                label=cls.SPAM_POSTS_VIEW_LABEL,
+                data={"point_key": point.key.value, "view": cls.SPAM_POSTS_VIEW, "posts": point.data.get("details")},
+            )
+        if sign == HackSignKind.SPAM_SITEMAPS.value:
+            return NotificationProblemView(
+                label=cls.SPAM_SITEMAPS_VIEW_LABEL,
+                data={"point_key": point.key.value, "view": cls.SPAM_SITEMAPS_VIEW},
             )
         if sign is not None and sign not in cls._SIGNS_HIDDEN_IN_THE_HOME_PAGE:
             return None
