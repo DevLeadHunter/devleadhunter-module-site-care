@@ -10,7 +10,7 @@
         :src="props.proof.url"
         :alt="`${props.businessName}, ${(props.proof.title ?? 'photo du site').toLowerCase()}`"
         loading="lazy"
-        class="aspect-[1350/900] w-full rounded-xl border border-[var(--app-line)] bg-[var(--app-surface-2)] object-cover object-top"
+        class="h-auto w-full rounded-xl border border-[var(--app-line)] bg-[var(--app-surface-2)]"
       />
     </a>
     <figcaption v-if="props.proof.caption !== null" class="text-[13px] text-[var(--app-ink-soft)]">

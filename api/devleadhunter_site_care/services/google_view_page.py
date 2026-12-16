@@ -21,7 +21,7 @@ class GoogleViewPage:
 
     FRAME_TITLE: ClassVar[str] = "Ce que {host} montre à Google, et que ses visiteurs ne voient pas"
     FRAME_LEAD: ClassVar[str] = "Le titre et le début de la page que le site sert au robot de Google :"
-    _TEXT_SHOWN_LENGTH: ClassVar[int] = 900
+    _TEXT_SHOWN_LENGTH: ClassVar[int] = 450
 
     async def build(self, website_url: str) -> str | None:
         """

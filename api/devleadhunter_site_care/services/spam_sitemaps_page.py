@@ -24,7 +24,7 @@ class SpamSitemapsPage:
     FRAME_LEAD_OF_FIRST_LINES: ClassVar[str] = (
         "Ce fichier annonce à Google {count} plans de site de ce genre. Les {shown} premiers :"
     )
-    _LINES_SHOWN: ClassVar[int] = 12
+    _LINES_SHOWN: ClassVar[int] = 8
 
     async def build(self, website_url: str) -> str | None:
         """

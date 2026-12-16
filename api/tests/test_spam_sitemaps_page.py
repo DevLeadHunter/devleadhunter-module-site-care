@@ -20,9 +20,9 @@ def test_the_page_frames_the_first_lines_and_counts_them_all() -> None:
     page_html: str = SpamSitemapsPage().render(_PLANTED_LINES, host="jardins-guillot.test", page_url=_SITE_URL)
 
     assert "Dans le fichier robots.txt de jardins-guillot.test" in page_html
-    assert "Ce fichier annonce à Google 14 plans de site de ce genre. Les 12 premiers :" in page_html
-    assert f"<p><a>Sitemap: {_SITE_URL}?sitemap12.xml</a></p>" in page_html
-    assert "?sitemap13.xml" not in page_html
+    assert "Ce fichier annonce à Google 14 plans de site de ce genre. Les 8 premiers :" in page_html
+    assert f"<p><a>Sitemap: {_SITE_URL}?sitemap8.xml</a></p>" in page_html
+    assert "?sitemap9.xml" not in page_html
     assert '<meta name="robots" content="noindex, nofollow">' in page_html
 
 
