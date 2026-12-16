@@ -1,5 +1,5 @@
 <template>
-  <div class="app-screen">
+  <div class="app-screen @4xl:mx-0 @4xl:max-w-2xl">
     <template v-if="batchStatus !== 'loaded' || series.mails.length === 0">
       <SiteCareBackLink :to="backDestination.to" :should-go-back-in-history="backDestination.shouldGoBackInHistory">
         {{ backDestination.label }}

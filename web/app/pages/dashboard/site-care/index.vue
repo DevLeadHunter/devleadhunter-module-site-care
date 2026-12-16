@@ -9,9 +9,9 @@
 
     <SiteCareLoadFailure v-else-if="home === null" message="L’accueil ne se charge pas" @retry="loadHome" />
 
-    <template v-else>
+    <div v-else class="contents @4xl:grid @4xl:grid-cols-3 @4xl:items-start @4xl:gap-6">
       <SiteCareHomeBlock v-for="block in home.blocks" :key="block.key" :block="block" />
-    </template>
+    </div>
   </div>
 </template>
 

@@ -41,7 +41,9 @@
         placeholder="Ce qui ne va pas"
         class="min-h-22 w-full resize-y rounded-xl border border-[var(--app-line)] bg-[var(--app-bg)] px-4 py-3 text-base text-[var(--app-ink)] outline-none placeholder:text-[var(--app-ink-soft)] focus:border-[var(--app-ink-soft)]"
       />
-      <button type="submit" class="app-btn-secondary app-btn-lg" :disabled="props.isWriting">Réécrire ce mail</button>
+      <button type="submit" class="app-btn-secondary app-btn-lg @4xl:self-end" :disabled="props.isWriting">
+        Réécrire ce mail
+      </button>
     </form>
   </section>
 </template>

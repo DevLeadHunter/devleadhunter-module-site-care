@@ -32,7 +32,9 @@
     />
     <template v-if="props.block.writing_label !== null && links.writingTo !== null" #footer>
       <div class="px-5 pt-1 pb-5">
-        <NuxtLink :to="links.writingTo" class="app-btn-primary app-btn-lg">{{ props.block.writing_label }}</NuxtLink>
+        <NuxtLink :to="links.writingTo" class="app-btn-primary app-btn-lg @4xl:w-full">
+          {{ props.block.writing_label }}
+        </NuxtLink>
       </div>
     </template>
   </UiRecordRowGroup>

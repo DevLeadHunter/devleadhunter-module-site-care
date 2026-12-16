@@ -1,6 +1,6 @@
 <template>
   <p class="app-screen-sub py-10 text-center">{{ props.message }}</p>
-  <button type="button" class="app-btn-secondary app-btn-lg" @click="emit('retry')">Réessayer</button>
+  <button type="button" class="app-btn-secondary app-btn-lg @4xl:self-center" @click="emit('retry')">Réessayer</button>
 </template>
 
 <script lang="ts" setup>

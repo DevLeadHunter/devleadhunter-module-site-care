@@ -1,5 +1,5 @@
 <template>
-  <div class="app-screen">
+  <div class="app-screen @4xl:mx-0" :class="shouldUseTwoColumnsOnWidePage ? '@4xl:max-w-6xl' : '@4xl:max-w-2xl'">
     <button v-if="step === 'mail'" type="button" class="app-screen-back" :disabled="isSending" @click="leaveMail">
       <UIcon name="i-lucide-chevron-left" class="size-5" aria-hidden="true" />
       Fiche
@@ -23,156 +23,174 @@
       </div>
 
       <template v-if="step === 'finding'">
-        <template v-if="hasEmailHistory">
-          <SiteCareTimeline v-if="site.timeline.length > 0" class="mt-2" :steps="site.timeline" />
-          <SiteCareMailCard
-            v-for="mail in site.mails"
-            :key="mail.kind"
-            :label="mail.label"
-            :recipient-email="mail.recipient_email"
-            :subject="mail.subject"
-            :body="mail.body"
-          />
-        </template>
-
-        <template v-else>
-          <div class="flex flex-col items-start gap-3">
-            <SiteCareIssueTag :kind="site.lead.kind" :label="site.lead.kind_label" :tone="site.lead.tone" />
-            <h2 class="text-lg leading-snug font-semibold text-[var(--app-ink)]">{{ site.title }}</h2>
-            <SiteCareProofPhoto v-if="proof !== null" :proof="proof" :business-name="site.business_name" />
-          </div>
-
-          <div class="rounded-2xl border border-[var(--app-line)] bg-[var(--app-surface)] px-5">
-            <div
-              v-if="site.offer_label !== null && site.price_label !== null"
-              class="flex min-h-14 items-center gap-3 py-2.5 text-[15px] text-[var(--app-ink)] not-first:border-t not-first:border-[var(--app-line)]"
-            >
-              <span class="min-w-0 flex-1">{{ site.offer_label }}</span>
-              <b class="shrink-0 text-lg font-semibold">{{ site.price_label }}</b>
-            </div>
-            <form
-              v-if="isEmailFormOpen"
-              class="flex min-h-14 items-center gap-3 py-2.5 text-[15px] text-[var(--app-ink)] not-first:border-t not-first:border-[var(--app-line)]"
-              @submit.prevent="saveEmail"
-            >
-              <input
-                v-model="emailDraft"
-                type="email"
-                inputmode="email"
-                autocomplete="off"
-                autocapitalize="off"
-                spellcheck="false"
-                placeholder="contact@exemple.fr"
-                aria-label="Son adresse e-mail"
-                class="h-11 min-w-0 flex-1 border-0 bg-transparent text-base text-[var(--app-ink)] outline-none placeholder:text-[var(--app-ink-soft)]"
+        <div
+          class="contents"
+          :class="{
+            '@4xl:grid @4xl:grid-cols-[minmax(0,1.2fr)_minmax(0,1fr)] @4xl:grid-rows-[auto_1fr] @4xl:gap-x-8 @4xl:gap-y-4':
+              shouldUseTwoColumnsOnWidePage,
+          }"
+        >
+          <template v-if="hasEmailHistory">
+            <SiteCareTimeline
+              v-if="site.timeline.length > 0"
+              class="mt-2 @4xl:col-start-2 @4xl:row-start-1 @4xl:mt-0"
+              :steps="site.timeline"
+            />
+            <div class="contents @4xl:col-start-1 @4xl:row-span-2 @4xl:row-start-1 @4xl:flex @4xl:flex-col @4xl:gap-4">
+              <SiteCareMailCard
+                v-for="mail in site.mails"
+                :key="mail.kind"
+                :label="mail.label"
+                :recipient-email="mail.recipient_email"
+                :subject="mail.subject"
+                :body="mail.body"
               />
-              <button
-                type="submit"
-                class="app-btn-secondary h-11 shrink-0"
-                :disabled="!canSaveEmail || pendingAction !== null"
-              >
-                Enregistrer
+            </div>
+          </template>
+
+          <template v-else>
+            <div class="flex flex-col items-start gap-3 @4xl:col-start-1 @4xl:row-span-2 @4xl:row-start-1">
+              <SiteCareIssueTag :kind="site.lead.kind" :label="site.lead.kind_label" :tone="site.lead.tone" />
+              <h2 class="text-lg leading-snug font-semibold text-[var(--app-ink)]">{{ site.title }}</h2>
+              <SiteCareProofPhoto v-if="proof !== null" :proof="proof" :business-name="site.business_name" />
+            </div>
+
+            <div class="contents @4xl:col-start-2 @4xl:row-start-1 @4xl:flex @4xl:flex-col @4xl:gap-4">
+              <div class="rounded-2xl border border-[var(--app-line)] bg-[var(--app-surface)] px-5">
+                <div
+                  v-if="site.offer_label !== null && site.price_label !== null"
+                  class="flex min-h-14 items-center gap-3 py-2.5 text-[15px] text-[var(--app-ink)] not-first:border-t not-first:border-[var(--app-line)]"
+                >
+                  <span class="min-w-0 flex-1">{{ site.offer_label }}</span>
+                  <b class="shrink-0 text-lg font-semibold">{{ site.price_label }}</b>
+                </div>
+                <form
+                  v-if="isEmailFormOpen"
+                  class="flex min-h-14 items-center gap-3 py-2.5 text-[15px] text-[var(--app-ink)] not-first:border-t not-first:border-[var(--app-line)]"
+                  @submit.prevent="saveEmail"
+                >
+                  <input
+                    v-model="emailDraft"
+                    type="email"
+                    inputmode="email"
+                    autocomplete="off"
+                    autocapitalize="off"
+                    spellcheck="false"
+                    placeholder="contact@exemple.fr"
+                    aria-label="Son adresse e-mail"
+                    class="h-11 min-w-0 flex-1 border-0 bg-transparent text-base text-[var(--app-ink)] outline-none placeholder:text-[var(--app-ink-soft)]"
+                  />
+                  <button
+                    type="submit"
+                    class="app-btn-secondary h-11 shrink-0"
+                    :disabled="!canSaveEmail || pendingAction !== null"
+                  >
+                    Enregistrer
+                  </button>
+                </form>
+                <div
+                  v-else
+                  class="flex min-h-14 items-center gap-3 py-2.5 text-[15px] text-[var(--app-ink)] not-first:border-t not-first:border-[var(--app-line)]"
+                >
+                  <span
+                    class="min-w-0 flex-1 [overflow-wrap:anywhere]"
+                    :class="{ 'text-[var(--app-ink-soft)]': !site.email }"
+                  >
+                    {{ site.email ?? 'Pas d’adresse e-mail' }}
+                  </span>
+                  <button
+                    type="button"
+                    class="-mr-3 flex size-11 shrink-0 cursor-pointer items-center justify-center rounded-full text-[var(--app-ink-soft)] hover:text-[var(--app-ink)]"
+                    :aria-label="site.email ? 'Corriger son adresse' : 'Saisir son adresse'"
+                    @click="openEmailForm"
+                  >
+                    <UIcon name="i-lucide-pencil" class="size-4" aria-hidden="true" />
+                  </button>
+                </div>
+                <a
+                  :href="site.website"
+                  target="_blank"
+                  rel="noopener"
+                  class="flex min-h-14 items-center gap-3 py-2.5 text-[15px] text-[var(--app-ink)] not-first:border-t not-first:border-[var(--app-line)]"
+                >
+                  <span class="min-w-0 flex-1 [overflow-wrap:anywhere]">{{ site.domain }}</span>
+                  <UIcon
+                    name="i-lucide-arrow-up-right"
+                    class="size-4 shrink-0 text-[var(--app-ink-soft)]"
+                    aria-hidden="true"
+                  />
+                </a>
+                <div
+                  v-if="site.also"
+                  class="flex min-h-14 items-center gap-3 py-2.5 text-[15px] text-[var(--app-ink-soft)] not-first:border-t not-first:border-[var(--app-line)]"
+                >
+                  {{ site.also }}
+                </div>
+              </div>
+
+              <p v-if="refusalSentence !== null" class="app-screen-sub">{{ refusalSentence }}</p>
+            </div>
+          </template>
+
+          <div class="contents @4xl:col-start-2 @4xl:row-start-2 @4xl:flex @4xl:flex-col @4xl:gap-4">
+            <SiteCareCarePlanDetails
+              v-if="isCarePlanShown"
+              v-model:monthly-euros="carePlanMonthlyEuros"
+              class="rounded-2xl border border-[var(--app-line)] bg-[var(--app-surface)] p-5"
+              :care-plan-summary="carePlanSummary"
+              :is-form-open="isCarePlanFormOpen"
+              :can-start="canStartCarePlan"
+              :is-starting="pendingAction === 'start-care-plan'"
+              :is-action-pending="pendingAction !== null"
+              @start="startCarePlan"
+            />
+
+            <p v-if="actionFailureMessage !== null" class="text-center text-sm text-[var(--app-red)]" role="alert">
+              {{ actionFailureMessage }}
+            </p>
+
+            <div class="flex flex-col">
+              <button v-if="canOfferCarePlan" type="button" class="app-link-quiet" @click="openCarePlanForm">
+                Passer en suivi mensuel
               </button>
-            </form>
-            <div
-              v-else
-              class="flex min-h-14 items-center gap-3 py-2.5 text-[15px] text-[var(--app-ink)] not-first:border-t not-first:border-[var(--app-line)]"
-            >
-              <span
-                class="min-w-0 flex-1 [overflow-wrap:anywhere]"
-                :class="{ 'text-[var(--app-ink-soft)]': !site.email }"
+              <button
+                v-if="site.care_plan !== null"
+                type="button"
+                class="app-link-quiet"
+                :disabled="pendingAction !== null"
+                @click="stopCarePlanModal?.open()"
               >
-                {{ site.email ?? 'Pas d’adresse e-mail' }}
-              </span>
+                Arrêter le suivi mensuel
+              </button>
               <button
                 type="button"
-                class="-mr-3 flex size-11 shrink-0 cursor-pointer items-center justify-center rounded-full text-[var(--app-ink-soft)] hover:text-[var(--app-ink)]"
-                :aria-label="site.email ? 'Corriger son adresse' : 'Saisir son adresse'"
-                @click="openEmailForm"
+                class="app-link-quiet"
+                :disabled="pendingAction !== null"
+                @click="stopContactingModal?.open()"
               >
-                <UIcon name="i-lucide-pencil" class="size-4" aria-hidden="true" />
+                {{ SITE_CARE_STOP_CONTACTING_LABEL }}
               </button>
             </div>
-            <a
-              :href="site.website"
-              target="_blank"
-              rel="noopener"
-              class="flex min-h-14 items-center gap-3 py-2.5 text-[15px] text-[var(--app-ink)] not-first:border-t not-first:border-[var(--app-line)]"
-            >
-              <span class="min-w-0 flex-1 [overflow-wrap:anywhere]">{{ site.domain }}</span>
-              <UIcon
-                name="i-lucide-arrow-up-right"
-                class="size-4 shrink-0 text-[var(--app-ink-soft)]"
-                aria-hidden="true"
-              />
-            </a>
-            <div
-              v-if="site.also"
-              class="flex min-h-14 items-center gap-3 py-2.5 text-[15px] text-[var(--app-ink-soft)] not-first:border-t not-first:border-[var(--app-line)]"
-            >
-              {{ site.also }}
-            </div>
+
+            <SiteCareActionBar v-if="mainAction !== null">
+              <button
+                type="button"
+                class="app-btn-lg"
+                :class="mainAction.isSecondary ? 'app-btn-secondary' : 'app-btn-primary'"
+                :disabled="pendingAction !== null"
+                @click="mainAction.run"
+              >
+                <UIcon
+                  v-if="mainAction.pendingAction !== null && pendingAction === mainAction.pendingAction"
+                  name="i-lucide-loader-circle"
+                  class="size-4 animate-spin motion-reduce:animate-none"
+                  aria-hidden="true"
+                />
+                {{ mainAction.label }}
+              </button>
+            </SiteCareActionBar>
           </div>
-
-          <p v-if="refusalSentence !== null" class="app-screen-sub">{{ refusalSentence }}</p>
-        </template>
-
-        <SiteCareCarePlanDetails
-          v-if="isCarePlanShown"
-          v-model:monthly-euros="carePlanMonthlyEuros"
-          class="rounded-2xl border border-[var(--app-line)] bg-[var(--app-surface)] p-5"
-          :care-plan-summary="carePlanSummary"
-          :is-form-open="isCarePlanFormOpen"
-          :can-start="canStartCarePlan"
-          :is-starting="pendingAction === 'start-care-plan'"
-          :is-action-pending="pendingAction !== null"
-          @start="startCarePlan"
-        />
-
-        <p v-if="actionFailureMessage !== null" class="text-center text-sm text-[var(--app-red)]" role="alert">
-          {{ actionFailureMessage }}
-        </p>
-
-        <div class="flex flex-col">
-          <button v-if="canOfferCarePlan" type="button" class="app-link-quiet" @click="openCarePlanForm">
-            Passer en suivi mensuel
-          </button>
-          <button
-            v-if="site.care_plan !== null"
-            type="button"
-            class="app-link-quiet"
-            :disabled="pendingAction !== null"
-            @click="stopCarePlanModal?.open()"
-          >
-            Arrêter le suivi mensuel
-          </button>
-          <button
-            type="button"
-            class="app-link-quiet"
-            :disabled="pendingAction !== null"
-            @click="stopContactingModal?.open()"
-          >
-            {{ SITE_CARE_STOP_CONTACTING_LABEL }}
-          </button>
         </div>
-
-        <SiteCareActionBar v-if="mainAction !== null">
-          <button
-            type="button"
-            class="app-btn-lg"
-            :class="mainAction.isSecondary ? 'app-btn-secondary' : 'app-btn-primary'"
-            :disabled="pendingAction !== null"
-            @click="mainAction.run"
-          >
-            <UIcon
-              v-if="mainAction.pendingAction !== null && pendingAction === mainAction.pendingAction"
-              name="i-lucide-loader-circle"
-              class="size-4 animate-spin motion-reduce:animate-none"
-              aria-hidden="true"
-            />
-            {{ mainAction.label }}
-          </button>
-        </SiteCareActionBar>
       </template>
 
       <template v-else-if="step === 'mail' && currentMail !== null">
@@ -338,6 +356,12 @@ const backDestination: Ref<SiteCareBackDestination> = ref(props.defaultBackDesti
 
 const hasEmailHistory: ComputedRef<boolean> = computed(
   (): boolean => site.value !== null && (site.value.stage === 'contacted' || site.value.stage === 'scheduled'),
+)
+
+const canShowProofPhoto: ComputedRef<boolean> = computed((): boolean => site.value?.lead.kind === 'hack')
+
+const shouldUseTwoColumnsOnWidePage: ComputedRef<boolean> = computed(
+  (): boolean => step.value === 'finding' && (hasEmailHistory.value || canShowProofPhoto.value),
 )
 
 const isSending: ComputedRef<boolean> = computed((): boolean => series.value.phase === 'sending')
