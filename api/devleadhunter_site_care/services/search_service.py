@@ -22,6 +22,7 @@ from core.clock import naive_utc_now
 from core.database import SessionLocal
 from enums.prospect_search import CandidateRejectReason
 from models.prospect_search_candidate import ProspectSearchCandidate
+from services.prospect_search.contact_finder import EmailDomainCheck
 from services.prospect_search.trade_catalog import TradeCatalog, TradeProfile
 
 from devleadhunter_site_care.catalog import (
@@ -456,7 +457,11 @@ class SearchService:
         settings: OwnerSettings,
         keep_rule: KeepRule,
     ) -> CheckedSite:
-        """Read one site, check it, and look on its pages for the business's address when a kept site has none."""
+        """
+        Read one site, check it, and look on its pages for the business's address when a kept site has none.
+
+        An address the source gives on a domain that receives no mail (a typing slip in a listing) is forgotten.
+        """
         async with gate:
             reading: SiteReading = await HackSignReader.read_site(reader, site.website)
         check: SiteCheck = await site_service.check_of(
@@ -465,6 +470,8 @@ class SearchService:
             google_listing_phone=site_service.google_listing_phone_of(site.phone, site.candidate_id),
         )
         is_kept: bool = self._is_kept(keep_rule, check.summary)
+        if is_kept and site.email and not await EmailDomainCheck().receives_mail(site.email):
+            site = replace(site, email=None)
         found_email: str | None = None
         if is_kept and self._lacks_an_email(site, reading):
             async with gate:

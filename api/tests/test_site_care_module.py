@@ -511,6 +511,28 @@ class TestSheet:
         site = db.scalars(select(SiteCareSite)).one()
         assert (site.email, site.email_source) == ("bellanger.electricite@orange.fr", "site")
 
+    def test_an_address_of_the_source_on_a_domain_that_does_not_exist_gives_way_to_the_one_found_on_the_pages(
+        self,
+        client: TestClient,
+        auth_headers: dict[str, str],
+        db: Session,
+        owner: User,
+        core_search: ProspectSearch,
+        readings: dict[str, SiteReading],
+        emails_found_on_sites: dict[str, str],
+        domains_without_mail: set[str],
+    ) -> None:
+        host = "bellanger-electricite.test"
+        _candidate(db, owner, core_search, "Bellanger Électricité", host, email="contact@belanger-electricite.test")
+        readings[host] = reading_of(host, powered_by="PHP/7.4.33")
+        domains_without_mail.add("belanger-electricite.test")
+        emails_found_on_sites[host] = "contact@bellanger-electricite.test"
+
+        _run_search(client, auth_headers, trades=[], country="FR", cities=[], count=10)
+
+        site = db.scalars(select(SiteCareSite)).one()
+        assert (site.email, site.email_source) == ("contact@bellanger-electricite.test", "site")
+
     def test_a_site_taken_out_of_the_list_is_gone(
         self, client: TestClient, auth_headers: dict[str, str], site_to_write: dict[str, Any]
     ) -> None:
