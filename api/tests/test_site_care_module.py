@@ -769,6 +769,7 @@ class TestEmailsReadAgainInTheAssistant:
         assert (sent_now.status_code, planned.status_code) == (409, 409)
         assert sent_now.json()["detail"].startswith(f"La boîte {site_to_write['email']} n’existe pas")
         assert sender_configured == [] and db.query(ScheduledEmail).count() == 0
+        assert client.get(site_path, headers=auth_headers).json()["tab"] == "no_email"
 
     def test_no_first_email_leaves_or_is_planned_for_an_address_whose_domain_receives_no_mail(
         self,
@@ -793,6 +794,7 @@ class TestEmailsReadAgainInTheAssistant:
             "contact@ancienne-adresse.test ne reçoit pas de courrier : son domaine n’a pas de serveur de mail."
         )
         assert sender_configured == [] and db.query(ScheduledEmail).count() == 0
+        assert client.get(site_path, headers=auth_headers).json()["tab"] == "no_email"
 
     def test_a_planned_email_blocks_another_send_until_it_is_called_off(
         self,

@@ -802,7 +802,7 @@ class SendService:
         Refuse a first message to an address whose domain receives no mail, or whose server calls the mailbox unknown.
 
         A site whose message is refused anyway is not asked about. The database connection is given back while
-        the server answers.
+        the server answers. A refused address is taken off the site, which then waits for another one.
 
         Args:
             db: Active database session.
@@ -818,9 +818,14 @@ class SendService:
             return
         db.commit()
         if not await EmailDomainCheck().receives_mail(recipient_email):
-            raise SiteCareError(self.NO_MAIL_SERVER_REFUSAL.format(email=recipient_email))
-        if await mailbox_check.is_missing(recipient_email):
-            raise SiteCareError(self.MISSING_MAILBOX_REFUSAL.format(email=recipient_email))
+            refusal: str = self.NO_MAIL_SERVER_REFUSAL
+        elif await mailbox_check.is_missing(recipient_email):
+            refusal = self.MISSING_MAILBOX_REFUSAL
+        else:
+            return
+        site.email, site.email_source = None, None
+        db.commit()
+        raise SiteCareError(refusal.format(email=recipient_email))
 
     async def send_first_message(
         self,
