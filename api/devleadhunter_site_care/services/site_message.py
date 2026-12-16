@@ -184,8 +184,8 @@ class SiteMessageWriter:
                 f"{self._lower_first(lead.fact)}",
                 f"Vous pouvez le vérifier vous-même : {self._lower_first(wording.proof_sentence)}",
                 rest,
-                f"{self._price_sentence(lead)} Si cela ne vous intéresse pas, dites-le-moi et je ne vous recontacte "
-                "plus.",
+                f"{self._price_sentence(lead)} Si cela ne vous intéresse pas, un simple non suffit et je ne "
+                "relancerai pas.",
                 "Bonne journée,",
             ],
         )
@@ -364,7 +364,7 @@ class SiteMessageWriter:
         price_cents: int | None = self._lead_price_cents(lead)
         if price_cents is None:
             return "Je vous donne le prix de la correction avant de commencer."
-        return f"La correction coûte {Money.euros(price_cents)}, une seule fois."
+        return f"La correction coûte {Money.euros(price_cents)}, une seule fois, payée après la correction."
 
     def _good_points(self) -> list[str]:
         """The names of the points that are fine."""

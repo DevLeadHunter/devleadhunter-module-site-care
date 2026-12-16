@@ -62,8 +62,8 @@ class TestFirstMessage:
             "Vous pouvez le vérifier vous-même : demandez à votre hébergeur quelle version de PHP fait tourner "
             "votre site.",
             "J’ai regardé le reste de votre site, comme un visiteur : 11 points sur 12 sont bons.",
-            "La correction coûte 190 €, une seule fois. Si cela ne vous intéresse pas, dites-le-moi et je ne vous "
-            "recontacte plus.",
+            "La correction coûte 190 €, une seule fois, payée après la correction. Si cela ne vous intéresse pas, "
+            "un simple non suffit et je ne relancerai pas.",
             "Bonne journée,",
         ]
 
@@ -91,7 +91,10 @@ class TestFirstMessage:
 
         message = _writer(reading_of(powered_by="PHP/7.4.33"), settings=settings).first_message(with_page_link=False)
 
-        assert message is not None and "La correction coûte 249 €, une seule fois." in message.paragraphs[4]
+        assert (
+            message is not None
+            and "La correction coûte 249 €, une seule fois, payée après la correction." in message.paragraphs[4]
+        )
 
     def test_a_quoted_correction_promises_its_price_before_any_work(self) -> None:
         message = _writer(reading_of(has_viewport=False)).first_message(with_page_link=False)

@@ -186,16 +186,19 @@ class SiteEmailDrafts:
             await steps.put(SiteEmailDraftFailure(detail=cls.FAILURE))
             return
         email: WrittenProspectEmail = written.email
-        says_the_essentials: bool = not request.is_first_email or FirstEmailEssentials.are_all_in(
-            email.body, request.brief
+        forgotten: list[str] = (
+            FirstEmailEssentials.missing_from(email.body, request.brief)
+            if written.is_written_by_model and request.is_first_email
+            else []
         )
-        if not says_the_essentials:
+        if forgotten:
+            logger.warning("[SiteCare] the email to %s forgot %s", request.recipient_email, forgotten)
             email = request.brief.fallback
         await steps.put(
             SiteEmailDraft(
                 subject=email.subject,
                 body=cls.with_the_link_ending_its_paragraph(email.body, request.brief.link_url),
-                is_written_by_model=written.is_written_by_model and says_the_essentials,
+                is_written_by_model=written.is_written_by_model and not forgotten,
             )
         )
 

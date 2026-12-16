@@ -187,6 +187,8 @@ class TestToContact:
 
         assert [row["business_name"] for row in running_it["rows"]] == ["Plomberie Guevel"]
         assert running_another["rows"] == []
+        assert client.get(f"{_API}/to-contact?q=php7.4", headers=auth_headers).json()["matching_count"] == 1
+        assert client.get(f"{_API}/to-contact?q=php", headers=auth_headers).json()["rows"] == []
 
     def test_the_count_of_each_tab_of_the_older_list_follows_the_filter(
         self, client: TestClient, auth_headers: dict[str, str], three_sites: dict[str, SiteCareSite]

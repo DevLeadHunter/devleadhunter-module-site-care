@@ -542,7 +542,7 @@ class TestEmailsReadAgainInTheAssistant:
         assert not any("Trop long" in instruction for instruction in written_briefs[0].instructions)
         assert any("Trop long" in instruction for instruction in written_briefs[1].instructions)
 
-    def test_an_email_that_forgets_who_writes_the_terms_or_the_refusal_gives_way_to_the_module_s_own(
+    def test_an_email_that_forgets_what_a_first_email_says_gives_way_to_the_module_s_own_which_says_it(
         self,
         client: TestClient,
         auth_headers: dict[str, str],
@@ -553,20 +553,32 @@ class TestEmailsReadAgainInTheAssistant:
 
         draft_line: str = client.post(stream_path, json={}, headers=auth_headers).text.split("event: draft")[1]
 
+        fallback: WrittenProspectEmail = written_briefs[0].fallback
         assert '"is_written_by_model":false' in draft_line
-        assert "Texte." not in draft_line and written_briefs[0].fallback.paragraphs[1][:40] in draft_line
+        assert "Texte." not in draft_line and fallback.paragraphs[1][:40] in draft_line
+        assert FirstEmailEssentials.missing_from(fallback.body, written_briefs[0]) == []
 
-    def test_an_email_that_says_all_a_first_email_must_is_kept(self, written_briefs: list[ProspectEmailBrief]) -> None:
+    def test_a_first_email_is_told_what_it_forgot(self) -> None:
         brief = SimpleNamespace(sender=SimpleNamespace(name="Léo Guillaume"), offer="La correction coûte 190 €.")
         complete: str = (
-            "Je suis Léo Guillaume, développeur web. Pour 190\u00a0€, une seule fois, payée après la correction. "
-            "Un simple non suffit, je ne relancerai pas."
+            "Je suis Léo Guillaume, développeur web. Pour 190\u00a0€, une seule fois, payés après la correction. "
+            "Un simple « non » me suffit, et je ne vous relancerai pas."
         )
 
-        assert FirstEmailEssentials.are_all_in(complete, brief)
-        assert not FirstEmailEssentials.are_all_in(complete.replace("une seule fois, ", ""), brief)
-        assert not FirstEmailEssentials.are_all_in(complete.replace("Je suis Léo Guillaume, d", "D"), brief)
-        assert not FirstEmailEssentials.are_all_in(complete.replace("Un simple non suffit, j", "J"), brief)
+        assert FirstEmailEssentials.missing_from(complete, brief) == []
+        assert FirstEmailEssentials.missing_from(complete.replace("une seule fois, ", ""), brief) == ["une seule fois"]
+        assert FirstEmailEssentials.missing_from(complete.replace(" après la correction", ""), brief) == [
+            "après la correction"
+        ]
+        assert FirstEmailEssentials.missing_from(complete.replace("Je suis Léo Guillaume, d", "D"), brief) == [
+            "Léo Guillaume"
+        ]
+        assert FirstEmailEssentials.missing_from(
+            "Je suis Léo Guillaume.", SimpleNamespace(sender=brief.sender, offer=None)
+        ) == [
+            "un simple non suffit",
+            "je ne relancerai pas",
+        ]
 
     def test_the_email_written_is_kept_with_the_owner_s_changes_until_another_is_asked_or_it_leaves(
         self,

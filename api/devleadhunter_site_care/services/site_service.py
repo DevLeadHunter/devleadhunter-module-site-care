@@ -94,7 +94,7 @@ class SiteListing:
 class SiteService:
     """Lists, checks and edits the sites of an owner."""
 
-    _SOFTWARE_VERSION: ClassVar[re.Pattern[str]] = re.compile(r"(?:php|wordpress|joomla|prestashop|drupal) \d[\d.]*")
+    _SOFTWARE_VERSION: ClassVar[re.Pattern[str]] = re.compile(r"(?:php|wordpress) ?\d+(?:\.\d+)*")
 
     def list_sites(
         self,
@@ -232,8 +232,10 @@ class SiteService:
             looked for in what was seen on the sites instead.
         """
         folded_text: str = cls.folded(text)
-        if cls._SOFTWARE_VERSION.fullmatch(folded_text):
-            return func.lower(cast(SiteCareSite.points, String)).like(f"%{folded_text}%")
+        software_version: re.Match[str] | None = cls._SOFTWARE_VERSION.fullmatch(folded_text)
+        if software_version is not None:
+            spaced: str = re.sub(r"(?<=[a-z])(?=\d)", " ", folded_text)
+            return func.lower(cast(SiteCareSite.points, String)).like(f"%{spaced}%")
         return SiteCareSite.search_text.like(f"%{folded_text}%")
 
     @staticmethod

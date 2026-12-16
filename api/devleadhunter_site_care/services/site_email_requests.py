@@ -5,6 +5,7 @@ and the page), then its one follow-up.
 
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass
 from typing import ClassVar
 
@@ -63,30 +64,38 @@ class SiteEmailRequest:
 
 
 class FirstEmailEssentials:
-    """What a first email says in so many words, whoever wrote it: who writes, the terms of the price, how to say no."""
+    """The words every first email carries, whoever wrote it: who writes, the terms of the price, how to say no."""
 
     REFUSAL: ClassVar[str] = "un simple non suffit"
     NO_FOLLOW_UP: ClassVar[str] = "je ne relancerai pas"
     PAID_ONCE: ClassVar[str] = "une seule fois"
     PAID_AFTERWARDS: ClassVar[str] = "après la correction"
+    _REFUSAL_AS_WRITTEN: ClassVar[re.Pattern[str]] = re.compile(r"simple non (?:me |vous )?suffit")
+    _NO_FOLLOW_UP_AS_WRITTEN: ClassVar[re.Pattern[str]] = re.compile(r"je ne (?:vous )?relancerai pas")
 
     @classmethod
-    def are_all_in(cls, body: str, brief: ProspectEmailBrief) -> bool:
+    def missing_from(cls, body: str, brief: ProspectEmailBrief) -> list[str]:
         """
-        Whether an email written for a brief says all a first email must.
+        What an email written for a brief forgot of all a first email must say.
 
         Args:
             body: The text of the email.
             brief: The brief it answers.
 
         Returns:
-            False when the sender's name, the way to say no, or the terms of a price the brief gives are missing.
+            The words missing, in French: the sender's name, the way to say no, the terms of a price the brief
+            gives; empty when the email says them all.
         """
-        said: str = body.lower().replace(" ", " ")
-        expected: list[str] = [brief.sender.name.lower(), cls.REFUSAL.removeprefix("un "), cls.NO_FOLLOW_UP]
+        folded_body: str = re.sub(r"[\u00a0\u202f]", " ", body.lower()).replace("«", "").replace("»", "")
+        folded_body = re.sub(r" +", " ", folded_body.replace('"', ""))
+        is_said: dict[str, bool] = {
+            brief.sender.name: brief.sender.name.lower() in folded_body,
+            cls.REFUSAL: bool(cls._REFUSAL_AS_WRITTEN.search(folded_body)),
+            cls.NO_FOLLOW_UP: bool(cls._NO_FOLLOW_UP_AS_WRITTEN.search(folded_body)),
+        }
         if brief.offer:
-            expected += [cls.PAID_ONCE, cls.PAID_AFTERWARDS]
-        return all(words in said for words in expected)
+            is_said |= {words: words in folded_body for words in (cls.PAID_ONCE, cls.PAID_AFTERWARDS)}
+        return [words for words, said in is_said.items() if not said]
 
 
 class SiteEmailRequests:
