@@ -43,6 +43,7 @@ from services.email_signatures import get_default_signature, render_default_sign
 from services.notification_detail_service import notification_detail_service
 from services.organization_service import organization_service
 from services.prospect_emails import set_prospect_emails
+from services.prospect_search.contact_finder import EmailDomainCheck
 from services.prospect_search.service import ProspectSearchError, prospect_search_service
 from services.prospect_search.trade_catalog import TradeCatalog
 from services.prospect_service import prospect_service
@@ -106,6 +107,9 @@ class SendService:
     MISSING_MAILBOX_REFUSAL: ClassVar[str] = (
         "La boîte {email} n’existe pas, d’après son serveur de mail : le message ne partirait nulle part. "
         "Cherchez une autre adresse."
+    )
+    NO_MAIL_SERVER_REFUSAL: ClassVar[str] = (
+        "{email} ne reçoit pas de courrier : son domaine n’a pas de serveur de mail."
     )
     OUTDATED_MESSAGE_REFUSAL: ClassVar[str] = (
         "Depuis que ce mail est écrit, le site a été relu et sa fiche n’annonce plus la même chose. Rien n’est "
@@ -225,7 +229,7 @@ class SendService:
         if not site.email:
             return "Pas d’adresse e-mail pour ce prospect."
         if SiteReading.from_json(site.reading).has_no_mail_server_for(site.email):
-            return f"{site.email} ne reçoit pas de courrier : son domaine n’a pas de serveur de mail."
+            return self.NO_MAIL_SERVER_REFUSAL.format(email=site.email)
         prospect: ProspectDB | None = db.get(ProspectDB, site.prospect_id) if site.prospect_id else None
         return self._prospect_refusal(prospect, site.email, naive_utc_now()) if prospect is not None else None
 
@@ -795,7 +799,7 @@ class SendService:
 
     async def refuse_a_missing_mailbox(self, db: Session, site: SiteCareSite, settings: OwnerSettings) -> None:
         """
-        Ask the mail server of a site's address whether the mailbox exists, before a first message leaves for it.
+        Refuse a first message to an address whose domain receives no mail, or whose server calls the mailbox unknown.
 
         A site whose message is refused anyway is not asked about. The database connection is given back while
         the server answers.
@@ -806,12 +810,15 @@ class SendService:
             settings: The owner's settings.
 
         Raises:
-            SiteCareError: The server says the mailbox does not exist; the reason is in French.
+            SiteCareError: The domain receives no mail, or the server says the mailbox does not exist; the reason is
+                in French.
         """
         recipient_email: str | None = site.email
         if not recipient_email or self.first_message_refusal(db, site, settings) is not None:
             return
         db.commit()
+        if not await EmailDomainCheck().receives_mail(recipient_email):
+            raise SiteCareError(self.NO_MAIL_SERVER_REFUSAL.format(email=recipient_email))
         if await mailbox_check.is_missing(recipient_email):
             raise SiteCareError(self.MISSING_MAILBOX_REFUSAL.format(email=recipient_email))
 

@@ -31,6 +31,7 @@ from schemas.notification import NotificationScreenshotsOut
 from services.auth_service import AuthService
 from services.case_screenshots_service import CaseScreenshotsService
 from services.product_module_service import product_module_service
+from services.prospect_search.contact_finder import EmailDomainCheck
 from services.r2_storage_service import r2_storage
 from tests.conftest import *  # noqa: F403
 
@@ -288,3 +289,15 @@ def missing_mailboxes(monkeypatch: pytest.MonkeyPatch) -> set[str]:
 
     monkeypatch.setattr(MailboxCheck, "is_missing", is_missing)
     return missing
+
+
+@pytest.fixture(autouse=True)
+def domains_without_mail(monkeypatch: pytest.MonkeyPatch) -> set[str]:
+    """The domains that receive no mail; no name server is asked, and every domain receives mail by default."""
+    domains: set[str] = set()
+
+    async def receives_mail(_self: EmailDomainCheck, email: str) -> bool:
+        return email.rpartition("@")[2] not in domains
+
+    monkeypatch.setattr(EmailDomainCheck, "receives_mail", receives_mail)
+    return domains
