@@ -859,12 +859,17 @@ class TestWhatIsKept:
             SiteReading.from_json({key: value for key, value in stored.items() if key != "hack_signs"}).hack_signs == []
         )
 
-    def test_the_page_shown_to_google_is_photographed_harmless_under_a_banner(self) -> None:
-        served = '<html><head><title>Montres</title><meta http-equiv="refresh" content="0; url=https://x.example/"></head><body><script>alert(1)</script><p>Montres de luxe</p></body></html>'
+    def test_the_page_shown_to_google_is_photographed_as_its_title_and_first_words(self) -> None:
+        served = "<html><head><title>Montres <b></title></head><body><script>alert(1)</script><p>Montres de luxe</p></body></html>"
+        shown_to_google = ShownPage.of(ServedPage(status_code=200, url=_HOME_URL, html=served))
+        shown_to_visitors = ShownPage.of(
+            ServedPage(status_code=200, url=_HOME_URL, html="<title>Jardins Guillot</title><p>Paysagiste</p>")
+        )
 
-        page = GoogleViewPage().render(served, host=_HOST, page_url=_HOME_URL)
+        page = GoogleViewPage().render(shown_to_google, shown_to_visitors, host=_HOST)
 
-        assert "<script" not in page and "refresh" not in page
+        assert "<script" not in page and "script-src 'none'" in page
         assert f"Ce que {_HOST} montre à Google" in page
-        assert f'<base href="{_HOME_URL}">' in page and "script-src 'none'" in page
-        assert page.index("Ce que") < page.index("Montres de luxe")
+        assert "Titre de la page servie à Google :</strong> Montres &lt;b&gt;" in page
+        assert "Titre que voient ses visiteurs :</strong> Jardins Guillot" in page
+        assert "Montres de luxe" in page and "Paysagiste" not in page

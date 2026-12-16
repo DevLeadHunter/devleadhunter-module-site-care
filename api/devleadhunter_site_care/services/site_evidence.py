@@ -17,7 +17,7 @@ class SiteEvidence:
     """The proof of a point and the photograph of the problem that goes with it."""
 
     HIDDEN_LINKS_VIEW_LABEL: ClassVar[str] = "Ce qui est caché dans la page d’accueil"
-    GOOGLE_VIEW_LABEL: ClassVar[str] = "Ce que le site montre à Google"
+    GOOGLE_VIEW_LABEL: ClassVar[str] = "Le titre et le début de la page servie à Google"
     GOOGLE_VIEW: ClassVar[str] = "shown_to_google"
     SPAM_POSTS_VIEW_LABEL: ClassVar[str] = "Les articles publiés sur le site"
     SPAM_POSTS_VIEW: ClassVar[str] = "spam_posts"

@@ -9,6 +9,7 @@ from core.product_modules.notification_detail import NotificationProblemPhotogra
 
 from devleadhunter_site_care.catalog import CorrectionKey, HackSignKind
 from devleadhunter_site_care.services.owner_settings_service import OwnerSettings, Presenter
+from devleadhunter_site_care.services.site_email_drafts import SiteEmailDrafts
 from devleadhunter_site_care.services.site_message import Money, OutgoingMessage, SiteMessageWriter, SiteSubject
 from devleadhunter_site_care.services.site_points import SitePointReader
 from devleadhunter_site_care.services.site_reader import HackSign, SiteReading
@@ -266,3 +267,16 @@ class TestHackedPage:
 
         assert page is not None
         assert page["proof_photo"] is None
+
+
+def test_a_written_email_ends_the_paragraph_of_its_link_with_the_link() -> None:
+    link: str = "https://demo.example/bilan/jardins-guillot-1a2b"
+    written: str = f"Bonjour,\n\nTout est expliqué ici : {link}. Un simple non suffit.\n\nBonne journée,"
+    already_right: str = f"Bonjour,\n\nTout est expliqué ici : {link}\n\nBonne journée,"
+
+    assert SiteEmailDrafts.with_the_link_ending_its_paragraph(written, link) == (
+        f"Bonjour,\n\nTout est expliqué ici : {link}\n\nUn simple non suffit.\n\nBonne journée,"
+    )
+    assert SiteEmailDrafts.with_the_link_ending_its_paragraph(f"Ici : {link}.", link) == f"Ici : {link}"
+    assert SiteEmailDrafts.with_the_link_ending_its_paragraph(already_right, link) == already_right
+    assert SiteEmailDrafts.with_the_link_ending_its_paragraph("Bonjour,", None) == "Bonjour,"

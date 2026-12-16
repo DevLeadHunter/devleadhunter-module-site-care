@@ -1,15 +1,14 @@
 """
 The page the core photographs to show what a hacked site serves to Google and to no visitor.
 
-The page is the site's own answer to Google's robot, as it is served now: its home page when that one differs for
-the robot, else a page that does not exist for visitors. Nothing in it runs (its scripts are removed and a security
-policy blocks any left), its addresses resolve against the site, and search engines never index it.
+It shows the title and the first words of the site's own answer to Google's robot, as it is served now: its home
+page when that one differs for the robot, else a page that does not exist for visitors. Nothing in it runs, and
+search engines never index it.
 """
 
 from __future__ import annotations
 
 import html
-import re
 from typing import ClassVar
 
 from devleadhunter_site_care.services.hidden_links_page import HiddenLinksPage
@@ -20,14 +19,9 @@ from devleadhunter_site_care.services.site_reader import HackSign, ServedPage, S
 class GoogleViewPage:
     """Builds the page that shows what a site serves to Google's robot."""
 
-    BANNER: ClassVar[str] = "Ce que {host} montre à Google, et que ses visiteurs ne voient pas"
-    _REFRESH_TAG: ClassVar[re.Pattern[str]] = re.compile(r"<meta[^>]+http-equiv=[\"']refresh[\"'][^>]*>", re.IGNORECASE)
-    _HEAD_START: ClassVar[re.Pattern[str]] = re.compile(r"<head\b[^>]*>", re.IGNORECASE)
-    _BODY_START: ClassVar[re.Pattern[str]] = re.compile(r"<body\b[^>]*>", re.IGNORECASE)
-    _BANNER_STYLE: ClassVar[str] = (
-        "box-sizing:border-box;margin:0;padding:14px 20px;background:#b91c1c;color:#fff;"
-        "font:700 18px/1.4 Arial,Helvetica,sans-serif;text-align:left"
-    )
+    FRAME_TITLE: ClassVar[str] = "Ce que {host} montre à Google, et que ses visiteurs ne voient pas"
+    FRAME_LEAD: ClassVar[str] = "Le titre et le début de la page que le site sert au robot de Google :"
+    _TEXT_SHOWN_LENGTH: ClassVar[int] = 900
 
     async def build(self, website_url: str) -> str | None:
         """
@@ -37,7 +31,7 @@ class GoogleViewPage:
             website_url: The site.
 
         Returns:
-            The page's HTML with a banner on top, None when the site does not answer or now serves the robot
+            The page to photograph, None when the site does not answer or now serves the robot
             nothing that is surely planted.
         """
         async with SiteReader() as reader:
@@ -51,31 +45,34 @@ class GoogleViewPage:
                 shown_to_google = ghost[1] if ghost is not None and ghost[0].is_sure else None
         if shown_to_google is None:
             return None
-        return self.render(shown_to_google.html, host=SiteAddress.host_of(website_url), page_url=shown_to_google.url)
+        return self.render(shown_to_google, home_page, host=SiteAddress.host_of(website_url))
 
-    def render(self, page_html: str, *, host: str, page_url: str) -> str:
+    def render(self, shown_to_google: ShownPage, shown_to_visitors: ShownPage, *, host: str) -> str:
         """
-        A page served to Google's robot, harmless and under a banner that says what it is.
+        The title and the first words of a page served to Google's robot, beside the title visitors see.
+
+        Words are shown, not the page itself: without its scripts and its pictures, such a page is often blank.
 
         Args:
-            page_html: The page as the site served it.
-            host: The site's host, named in the banner.
-            page_url: The address the page was served from, which its addresses resolve against.
+            shown_to_google: The page the robot is served.
+            shown_to_visitors: The home page a visitor is served.
+            host: The site's host, named in the title.
 
         Returns:
-            The page's HTML, without scripts nor redirection.
+            The page's HTML, in which nothing runs.
         """
-        harmless: str = self._REFRESH_TAG.sub("", HiddenLinksPage.without_scripts(page_html))
-        head_tags: str = HiddenLinksPage.harmless_head_tags(page_url)
-        banner: str = f'<p style="{self._BANNER_STYLE}">{html.escape(self.BANNER.format(host=host))}</p>'
-        with_head_tags: str = (
-            self._HEAD_START.sub(lambda start: start.group(0) + head_tags, harmless, count=1)
-            if self._HEAD_START.search(harmless)
-            else f"<head>{head_tags}</head>{harmless}"
+        text: str = shown_to_google.text[: self._TEXT_SHOWN_LENGTH]
+        lines: list[tuple[str, str]] = [
+            ("Titre de la page servie à Google", shown_to_google.title),
+            ("Titre que voient ses visiteurs", shown_to_visitors.title),
+            ("Début de la page servie à Google", f"{text}…" if len(shown_to_google.text) > len(text) else text),
+        ]
+        contents: str = "".join(
+            f"<p><strong>{html.escape(label)} :</strong> {html.escape(value)}</p>" for label, value in lines if value
         )
-        if self._BODY_START.search(with_head_tags):
-            return self._BODY_START.sub(lambda start: start.group(0) + banner, with_head_tags, count=1)
-        return banner + with_head_tags
+        return HiddenLinksPage.framed(
+            self.FRAME_TITLE.format(host=host), self.FRAME_LEAD, contents, page_url=shown_to_google.url
+        )
 
     @staticmethod
     async def _home_page_planted_for_google(reader: SiteReader, home_page: ShownPage) -> ShownPage | None:

@@ -147,6 +147,27 @@ class SiteEmailDrafts:
             }
             db.commit()
 
+    @staticmethod
+    def with_the_link_ending_its_paragraph(body: str, link_url: str | None) -> str:
+        """
+        An email whose link is the last thing of its paragraph: a full stop written after it would be read as part
+        of the address, and words after it bury it.
+
+        Args:
+            body: The email as it was written.
+            link_url: The address of the page the email links to, None when it links to none.
+
+        Returns:
+            The email, what followed the link in its paragraph moved to a paragraph of its own.
+        """
+        if not link_url or link_url not in body:
+            return body
+        before, after = body.split(link_url, 1)
+        rest_of_paragraph, paragraph_break, following_paragraphs = after.partition("\n\n")
+        words_after_link: str = rest_of_paragraph.lstrip(" .,;:!?)").strip()
+        moved: str = f"\n\n{words_after_link}" if words_after_link else ""
+        return f"{before}{link_url}{moved}{paragraph_break}{following_paragraphs}"
+
     @classmethod
     async def _write(cls, request: SiteEmailRequest, steps: asyncio.Queue[SiteEmailDraftEvent]) -> None:
         """Have the core write the email, each step put on the queue, the email or the failure last."""
@@ -163,7 +184,7 @@ class SiteEmailDrafts:
         await steps.put(
             SiteEmailDraft(
                 subject=written.email.subject,
-                body=written.email.body,
+                body=cls.with_the_link_ending_its_paragraph(written.email.body, request.brief.link_url),
                 is_written_by_model=written.is_written_by_model,
             )
         )
