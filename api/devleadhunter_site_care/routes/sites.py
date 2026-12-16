@@ -136,7 +136,7 @@ async def find_site_email(
     current_user: User = Depends(get_current_active_user),
     db: Session = Depends(get_db),
 ) -> SiteDetail:
-    """Look for an address on the site's own pages; the sheet comes back with it when one was found."""
+    """Look for an address on the site's own pages, then on its Facebook page and by a web search; the sheet comes back with it when one was found."""
     site: SiteCareSite = _owned_site(db, current_user, site_id)
     await site_service.find_email(db, site)
     return site_views.detail(db, site, owner_settings_service.get(db, current_user.id))

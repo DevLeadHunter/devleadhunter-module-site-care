@@ -165,8 +165,11 @@ class SiteEmailDrafts:
         before, after = body.split(link_url, 1)
         rest_of_paragraph, paragraph_break, following_paragraphs = after.partition("\n\n")
         words_after_link: str = rest_of_paragraph.lstrip(" .,;:!?)").strip()
+        is_cut_inside_an_address: bool = rest_of_paragraph[:1] not in ("", " ", "\n", ".", ",", ";", ":", "!", "?", ")")
+        if is_cut_inside_an_address or words_after_link[:1].islower():
+            return body
         moved: str = f"\n\n{words_after_link}" if words_after_link else ""
-        return f"{before}{link_url}{moved}{paragraph_break}{following_paragraphs}"
+        return f"{before.removesuffix('(')}{link_url}{moved}{paragraph_break}{following_paragraphs}"
 
     @classmethod
     async def _write(cls, request: SiteEmailRequest, steps: asyncio.Queue[SiteEmailDraftEvent]) -> None:

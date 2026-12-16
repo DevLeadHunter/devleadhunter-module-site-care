@@ -280,3 +280,6 @@ def test_a_written_email_ends_the_paragraph_of_its_link_with_the_link() -> None:
     assert SiteEmailDrafts.with_the_link_ending_its_paragraph(f"Ici : {link}.", link) == f"Ici : {link}"
     assert SiteEmailDrafts.with_the_link_ending_its_paragraph(already_right, link) == already_right
     assert SiteEmailDrafts.with_the_link_ending_its_paragraph("Bonjour,", None) == "Bonjour,"
+    assert SiteEmailDrafts.with_the_link_ending_its_paragraph(f"Le détail ({link}).", link) == f"Le détail {link}"
+    for left_as_written in (f"Voir {link}/suite ici.", f"Voir {link} pour le détail."):
+        assert SiteEmailDrafts.with_the_link_ending_its_paragraph(left_as_written, link) == left_as_written

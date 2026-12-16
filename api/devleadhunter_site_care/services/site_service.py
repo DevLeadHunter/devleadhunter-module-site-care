@@ -442,12 +442,16 @@ class SiteService:
         reading: SiteReading = SiteReading.from_json(site.reading)
         business: BusinessLookedFor = BusinessLookedFor.of(site)
         db.commit()
-        found_away: EmailAwayFromSite | None = None
+        home_page: tuple[str, str] | None = None
         async with SiteReader() as reader:
             found_email: str | None = await SiteEmailFinder(reader).find(website, reading)
             if found_email is None:
-                home_page: tuple[str, str] | None = await reader.read_home_page_html(website)
-                found_away = await EmailAwayFromSiteFinder().find(business, home_page[0] if home_page else None)
+                home_page = await reader.read_home_page_html(website)
+        found_away: EmailAwayFromSite | None = (
+            await EmailAwayFromSiteFinder().find(business, home_page[0] if home_page else None)
+            if found_email is None
+            else None
+        )
         db.refresh(site)
         has_found_one: bool = self.store_found_email(site, found_email)
         if found_away is not None and site.email is None:

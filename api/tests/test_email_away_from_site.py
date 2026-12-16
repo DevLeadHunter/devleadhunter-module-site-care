@@ -6,7 +6,9 @@ import asyncio
 
 import pytest
 
-from services.prospect_search.contact_finder import EmailDomainCheck
+from enums.prospect_search import EmailProofLevel
+from services.prospect_search.candidate_facts import CandidateFacts
+from services.prospect_search.contact_finder import ContactFinder, EmailDomainCheck
 
 from devleadhunter_site_care.services.email_away_from_site import (
     BusinessLookedFor,
@@ -41,7 +43,7 @@ class _Pages:
         self.searches.append(query)
 
 
-def _site() -> BusinessLookedFor:
+def _business() -> BusinessLookedFor:
     return BusinessLookedFor(
         name="Jardins Guillot",
         trade="paysagiste",
@@ -54,7 +56,7 @@ def _site() -> BusinessLookedFor:
 
 
 @pytest.fixture(autouse=True)
-def every_domain_receives_mail(monkeypatch: pytest.MonkeyPatch) -> None:
+def domains_receive_mail_but_sans_courrier(monkeypatch: pytest.MonkeyPatch) -> None:
     async def receives_mail(_self: EmailDomainCheck, email: str) -> bool:
         return not email.endswith("@sans-courrier.test")
 
@@ -86,7 +88,7 @@ def test_a_facebook_page_gives_its_only_address_or_the_one_of_the_site() -> None
 def test_the_address_is_read_on_the_about_tab_of_the_page_the_site_links_to() -> None:
     pages: _Pages = _Pages({f"{_FACEBOOK_PAGE}/about": "jardins.guillot\\u0040courriel-ouest.test"})
 
-    found: EmailAwayFromSite | None = asyncio.run(EmailAwayFromSiteFinder(pages).find(_site(), _HOME_PAGE))
+    found: EmailAwayFromSite | None = asyncio.run(EmailAwayFromSiteFinder(pages).find(_business(), _HOME_PAGE))
 
     assert found == EmailAwayFromSite(email="jardins.guillot@courriel-ouest.test", source="facebook")
     assert pages.searches == []
@@ -95,7 +97,7 @@ def test_the_address_is_read_on_the_about_tab_of_the_page_the_site_links_to() ->
 def test_a_page_without_an_address_leaves_the_searches_of_the_core_to_look() -> None:
     pages: _Pages = _Pages({})
 
-    found: EmailAwayFromSite | None = asyncio.run(EmailAwayFromSiteFinder(pages).find(_site(), _HOME_PAGE))
+    found: EmailAwayFromSite | None = asyncio.run(EmailAwayFromSiteFinder(pages).find(_business(), _HOME_PAGE))
 
     assert found is None
     assert pages.readings.count(_FACEBOOK_PAGE) == 2
@@ -105,4 +107,33 @@ def test_a_page_without_an_address_leaves_the_searches_of_the_core_to_look() -> 
 def test_an_address_whose_domain_receives_no_mail_is_left_out() -> None:
     pages: _Pages = _Pages({_FACEBOOK_PAGE: "jardins\\u0040sans-courrier.test"})
 
-    assert asyncio.run(EmailAwayFromSiteFinder(pages).find(_site(), _HOME_PAGE)) is None
+    assert asyncio.run(EmailAwayFromSiteFinder(pages).find(_business(), _HOME_PAGE)) is None
+
+
+def test_an_address_after_an_escaped_line_break_is_read_whole() -> None:
+    page: str = '{"text":"Ecrivez-nous\\ncontact\\u0040jardins-guillot.test\\u003c"}'
+
+    assert FacebookPageEmails.of(page, "jardins-guillot.test") == "contact@jardins-guillot.test"
+    assert FacebookPageEmails.of("contact@jardinsfb.com", "jardins-guillot.test") == "contact@jardinsfb.com"
+
+
+@pytest.mark.parametrize(
+    ("proof_level", "refuses_advertising", "is_kept"),
+    [
+        (EmailProofLevel.PUBLISHED.value, False, True),
+        (EmailProofLevel.GUESSED.value, False, False),
+        (EmailProofLevel.PUBLISHED.value, True, False),
+    ],
+)
+def test_only_a_proven_address_of_a_business_open_to_offers_is_kept_from_a_search(
+    monkeypatch: pytest.MonkeyPatch, proof_level: str, refuses_advertising: bool, is_kept: bool
+) -> None:
+    async def find(_self: ContactFinder, facts: CandidateFacts, _trade: object) -> None:
+        facts.email, facts.email_proof_level = "contact@courriel-ouest.test", proof_level
+        facts.refuses_advertising = refuses_advertising
+
+    monkeypatch.setattr(ContactFinder, "find", find)
+
+    found: EmailAwayFromSite | None = asyncio.run(EmailAwayFromSiteFinder(_Pages({})).find(_business(), None))
+
+    assert (found == EmailAwayFromSite(email="contact@courriel-ouest.test", source="search")) is is_kept

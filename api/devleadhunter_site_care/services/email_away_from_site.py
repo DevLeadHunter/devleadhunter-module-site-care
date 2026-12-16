@@ -14,6 +14,7 @@ import re
 from dataclasses import dataclass
 from typing import ClassVar
 
+from enums.prospect_search import EmailProofLevel
 from enums.website_status import WebsiteStatus
 from scrappers.brightdata_client import BrightDataClient
 from scrappers.facebook_page_urls import FacebookPageUrl
@@ -85,7 +86,9 @@ class FacebookPageEmails:
     """Reads the address a business gives on its Facebook page."""
 
     _LINK: ClassVar[re.Pattern[str]] = re.compile(r"""href\s*=\s*["']([^"']*facebook\.com/[^"']*)["']""", re.IGNORECASE)
-    _ESCAPED_AT_SIGN: ClassVar[str] = "\\u0040"
+    _ESCAPED_CHARACTER: ClassVar[re.Pattern[str]] = re.compile(r"\\u([0-9a-fA-F]{4})")
+    _ESCAPED_LINE_BREAK: ClassVar[str] = "\\n"
+    _SHORTEST_NAME_COMPARED: ClassVar[int] = 5
     _NOT_A_LETTER: ClassVar[re.Pattern[str]] = re.compile(r"[^a-z]")
     _FACEBOOK_DOMAINS: ClassVar[tuple[str, ...]] = ("facebook.com", "fb.com", "meta.com")
 
@@ -103,14 +106,21 @@ class FacebookPageEmails:
             The address of the first page named like the site or the business; None when there is none (a share
             button is not a page, and the agency that built the site links to its own).
         """
-        site_name: str = cls._letters_of(SiteAddress.mail_domain_of(site_host).rsplit(".", 1)[0])
-        own_names: list[str] = [name for name in (site_name, cls._letters_of(business_name)) if len(name) >= 4]
+        own_domain: str = SiteAddress.mail_domain_of(site_host)
+        is_on_own_domain: bool = site_host.removeprefix("www.") == own_domain
+        site_name: str = cls._letters_of(own_domain.rsplit(".", 1)[0]) if is_on_own_domain else ""
+        own_names: list[str] = [
+            name for name in (site_name, cls._letters_of(business_name)) if len(name) >= cls._SHORTEST_NAME_COMPARED
+        ]
         for link in cls._LINK.findall(home_html):
             page: str | None = FacebookPageUrl.canonical(link)
             if page is None:
                 continue
-            page_name: str = cls._letters_of(page.removeprefix("https://www.facebook.com/"))
-            if any(name in page_name or (len(page_name) >= 5 and page_name in name) for name in own_names):
+            page_name: str = cls._letters_of(link.lower().split("facebook.com/", 1)[1])
+            if any(
+                name in page_name or (len(page_name) >= cls._SHORTEST_NAME_COMPARED and page_name in name)
+                for name in own_names
+            ):
                 return page
         return None
 
@@ -131,10 +141,13 @@ class FacebookPageEmails:
         Returns:
             The only address the page gives, or the one on the site's domain when it gives several; None otherwise.
         """
+        readable: str = cls._ESCAPED_CHARACTER.sub(
+            lambda escaped: chr(int(escaped.group(1), 16)), page_html.replace(cls._ESCAPED_LINE_BREAK, " ")
+        )
         emails: list[str] = [
             email
-            for email in HomePageFacts.emails_in(page_html.replace(cls._ESCAPED_AT_SIGN, "@"))
-            if not email.endswith(cls._FACEBOOK_DOMAINS)
+            for email in HomePageFacts.emails_in(readable)
+            if not any(email.endswith((f"@{domain}", f".{domain}")) for domain in cls._FACEBOOK_DOMAINS)
         ]
         if len(emails) == 1:
             return emails[0]
@@ -202,7 +215,9 @@ class EmailAwayFromSiteFinder:
             website_status=WebsiteStatus.LIVE.value,
         )
         await ContactFinder(self._client, search_judge).find(facts, TradeCatalog.resolve(business.trade))
-        if facts.email is not None:
+        if facts.refuses_advertising or facts.is_other_business:
+            return None
+        if facts.email is not None and facts.email_proof_level != EmailProofLevel.GUESSED.value:
             return EmailAwayFromSite(email=facts.email, source="search")
         if facts.facebook_url is None or facts.facebook_url == linked_page:
             return None
