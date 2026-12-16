@@ -101,6 +101,9 @@ class TestPlantedWords:
         [
             ("Best Online Casinos of 2026", True),
             ("replica jimmy choo", True),
+            ("Canlı bahis sitesi: güncel giriş adresi", True),
+            ("Situs slot gacor dan togel terpercaya", True),
+            ("Güncel Giriş: %150 + 200 Free Spin", True),
             ("Peut-on jouer au casino en ligne pour de l’argent ?", False),
             ("Tramadol : nouvelles règles de prescription", False),
             ("il Viagra è disponibile in farmacia senza ricetta", False),

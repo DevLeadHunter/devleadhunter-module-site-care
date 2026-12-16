@@ -618,6 +618,7 @@ class HomePageFacts:
             "gacor", "maxwin", "togel", "taruhan", "ramalan", "angka", "terlengkap", "tebak",
         }
     )  # fmt: skip
+    _WORDS_PER_SMALL_FRENCH_WORD: ClassVar[int] = 20
     _SMALL_FRENCH_WORDS: ClassVar[frozenset[str]] = frozenset(
         {
             "le", "la", "les", "des", "et", "pour", "vous", "nous", "votre", "notre", "sur", "dans", "une", "du",
@@ -886,16 +887,18 @@ class HomePageFacts:
     @classmethod
     def holds_french_small_words(cls, text: str) -> bool:
         """
-        Whether a short text is a French sentence rather than a list of names.
+        Whether a text is written in French rather than a list of names or a page in another language.
 
         Args:
-            text: A title, the words of a link.
+            text: A title, the words of a link, the beginning of a page.
 
         Returns:
-            True when it holds at least two of the small words of French (« le », « de », « pour »…).
+            True when it holds at least two of the small words of French (« le », « de », « pour »…) and they are
+            one word in twenty or more: a long page in Turkish holds « de » and « en » a few times too.
         """
         words: list[str] = re.findall(r"[^\W\d_]+", text.lower())
-        return sum(1 for word in words if word in cls._SMALL_FRENCH_WORDS) >= 2
+        small_words: int = sum(1 for word in words if word in cls._SMALL_FRENCH_WORDS)
+        return small_words >= 2 and small_words * cls._WORDS_PER_SMALL_FRENCH_WORD >= len(words)
 
     @classmethod
     def is_written_for_another_country(cls, text: str) -> bool:

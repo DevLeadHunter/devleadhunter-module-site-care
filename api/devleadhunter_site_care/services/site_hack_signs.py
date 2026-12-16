@@ -54,6 +54,7 @@ class PlantedWords:
             r"\b(?:new|best|top|no\s+kyc|crypto|live)\s+(?:online\s+)?casinos?\b",
             r"\bonline\s+(?:casinos?|slots?|slot\s+machines?|poker|betting|gambling)\b",
             r"\b(?:slot\s+machines?|sportsbook|paito)\b",
+            r"\b(?:bahis|deneme\s+bonusu|slot\s+gacor|togel|judi\s+online|situs\s+(?:slot|judi)|bandar\s+slot|free\s+spins?)\b|güncel\s+giriş",
             r"\b(?:pin\s?up\s+(?:casino|bet)|1win|mostbet|lambabet|8xbet|bet88|betboo|king\s?billy|playamo"
             r"|7bit\s+casino|vegasnow|spinsy|cresus\s+casino|pinco\s+casino|nine\s+casino|melbet|1xbet|22bet"
             r"|betwinner|parimatch|vavada|william\s+hill\s+(?:app|casino|bet\w*|bonus\w*))\b",
