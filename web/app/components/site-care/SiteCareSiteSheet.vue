@@ -38,6 +38,14 @@
             />
             <div class="contents @4xl:col-start-1 @4xl:row-span-2 @4xl:row-start-1 @4xl:flex @4xl:flex-col @4xl:gap-4">
               <SiteCareMailCard
+                v-for="(reply, replyIndex) in site.replies"
+                :key="`reply-${replyIndex}`"
+                :label="reply.label"
+                recipient-email=""
+                subject=""
+                :body="reply.text"
+              />
+              <SiteCareMailCard
                 v-for="mail in site.mails"
                 :key="mail.kind"
                 :label="mail.label"

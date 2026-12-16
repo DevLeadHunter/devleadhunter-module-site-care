@@ -10,11 +10,12 @@ from sqlalchemy.orm import Session
 from core.clock import naive_utc_now
 from enums.email_status import EmailStatus
 from models.email_log import EmailLog
+from models.email_reply import EmailReply
 from models.prospect_db import ProspectDB
 from models.scheduled_email import ScheduledEmail
 from schemas.notification import NotificationScreenshotOut, NotificationScreenshotsOut
 from services.case_screenshots_service import case_screenshots_service
-from services.conversation_service import html_to_text
+from services.conversation_service import html_to_text, reply_display_text
 from services.prospect_search.trade_catalog import TradeCatalog
 from services.scheduled_email_service import scheduled_email_service
 
@@ -39,6 +40,7 @@ from devleadhunter_site_care.schemas.site import (
     OfferLineView,
     SentMessageView,
     SheetMail,
+    SheetReply,
     SiteCounts,
     SiteDetail,
     SiteLead,
@@ -249,6 +251,7 @@ class SiteViews:
             stage=stage,
             timeline=self._timeline(contacted, now) if stage in ("scheduled", "contacted") else [],
             mails=self._mails(db, site, contacted) if stage in ("scheduled", "contacted") else [],
+            replies=self._replies(db, site, now) if stage == "contacted" else [],
             can_follow_up=stage == "contacted" and send_service.follow_up_refusal(db, site) is None,
             scheduled_follow_up_label=(
                 scheduled_email_service.send_time_label(contacted.planned_follow_up.scheduled_at)
@@ -650,6 +653,20 @@ class SiteViews:
                 ).scalars()
             }
         return replied, blocked
+
+    def _replies(self, db: Session, site: SiteCareSite, now: datetime) -> list[SheetReply]:
+        """What the business wrote back to the emails about its site, the oldest first, automatic answers left out."""
+        replies = db.execute(
+            select(EmailReply)
+            .join(SiteCareSentMessage, SiteCareSentMessage.email_log_id == EmailReply.email_log_id)
+            .where(SiteCareSentMessage.site_id == site.id, EmailReply.is_auto_reply.is_(False))
+            .order_by(EmailReply.received_at, EmailReply.id)
+        ).scalars()
+        return [
+            SheetReply(label=f"Réponse · {self._when(reply.received_at or reply.created_at, now)}", text=text)
+            for reply in replies
+            if (text := reply_display_text(reply))
+        ]
 
     @staticmethod
     def _sent_messages(db: Session, site: SiteCareSite) -> list[SentMessageView]:

@@ -22,6 +22,7 @@ from enums.prospect_search import CandidateRejectReason, CandidateStatus
 from enums.scheduled_email_status import ScheduledEmailStatus
 from migrations.run_migrations import _all_migrations
 from models.email_log import EmailLog
+from models.email_reply import EmailReply
 from models.prospect_db import ProspectDB
 from models.prospect_search import ProspectSearch
 from models.prospect_search_candidate import ProspectSearchCandidate
@@ -396,6 +397,43 @@ class TestSheet:
         line = client.get(_SITES, params={"tab": "written"}, headers=auth_headers).json()["sites"][0]
 
         assert line["state"] == {"key": "replied", "label": "A répondu", "tone": "violet"}
+
+    def test_the_sheet_shows_what_the_business_wrote_back_without_the_email_it_quotes(
+        self,
+        client: TestClient,
+        auth_headers: dict[str, str],
+        db: Session,
+        site_to_write: dict[str, Any],
+        sender_configured: list[dict[str, Any]],
+    ) -> None:
+        client.post(f"{_SITES}/{site_to_write['id']}/send", json={}, headers=auth_headers)
+        site = db.get(SiteCareSite, site_to_write["id"])
+        db.refresh(site)
+        log = db.get(EmailLog, site.last_email_log_id)
+        log.replied_at = datetime(2026, 11, 12, 9, 0)
+        answers = [
+            ("Non merci.\n\nLe 12 nov. 2026 à 08:00, Léo Guillaume a écrit :\n> Bonjour,", False),
+            ("Absent jusqu’au 20 novembre.", True),
+        ]
+        for index, (body, is_auto_reply) in enumerate(answers):
+            db.add(
+                EmailReply(
+                    email_log_id=log.id,
+                    user_id=log.user_id,
+                    from_email="patron@jardins-guillot.test",
+                    body_text=body,
+                    resend_email_id=f"reponse-{index}",
+                    matched_by="in_reply_to",
+                    is_auto_reply=is_auto_reply,
+                    received_at=datetime(2026, 11, 12, 9, index),
+                )
+            )
+        db.commit()
+
+        replies = client.get(f"{_SITES}/{site_to_write['id']}", headers=auth_headers).json()["replies"]
+
+        assert [reply["text"] for reply in replies] == ["Non merci."]
+        assert replies[0]["label"].startswith("Réponse · ")
 
     def test_the_address_can_be_typed_by_hand(
         self, client: TestClient, auth_headers: dict[str, str], site_to_write: dict[str, Any]

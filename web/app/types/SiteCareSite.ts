@@ -134,6 +134,12 @@ export type SiteCareSheetMail = {
   body: string
 }
 
+/** What the business wrote back, its own words without the email it quotes. */
+export type SiteCareSheetReply = {
+  label: string
+  text: string
+}
+
 export type SiteCareSiteDetail = SiteCareSiteListItem & {
   email_source_label: string | null
   phone: string | null
@@ -162,6 +168,7 @@ export type SiteCareSiteDetail = SiteCareSiteListItem & {
   stage: SiteCareSiteStage
   timeline: SiteCareTimelineStep[]
   mails: SiteCareSheetMail[]
+  replies: SiteCareSheetReply[]
   can_follow_up: boolean
   scheduled_follow_up_label: string | null
 }

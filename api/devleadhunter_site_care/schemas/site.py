@@ -124,6 +124,19 @@ class SheetMail(BaseModel):
     body: str
 
 
+class SheetReply(BaseModel):
+    """
+    What the business wrote back to an email about its site.
+
+    Attributes:
+        label: « Réponse · Aujourd’hui à 15 h 10 ».
+        text: Its own words, without the email it quotes.
+    """
+
+    label: str
+    text: str
+
+
 class SiteProof(BaseModel):
     """
     The photograph that proves what was seen on a hacked site, with the day it was taken.
@@ -157,7 +170,7 @@ class SiteDetail(SiteListItem):
 
     ``stage`` tells where the site stands: to write to (``to_contact``), its first email waiting for its time
     (``scheduled``), or written to (``contacted``); ``other`` for a site that has nothing to write or no address.
-    ``timeline`` and ``mails`` are filled for ``scheduled`` and ``contacted`` only.
+    ``timeline`` and ``mails`` are filled for ``scheduled`` and ``contacted`` only, ``replies`` for ``contacted``.
     """
 
     email_source_label: str | None = None
@@ -187,6 +200,7 @@ class SiteDetail(SiteListItem):
     stage: ContactStage = "other"
     timeline: list[TimelineStep] = Field(default_factory=list[TimelineStep])
     mails: list[SheetMail] = Field(default_factory=list[SheetMail])
+    replies: list[SheetReply] = Field(default_factory=list[SheetReply])
     can_follow_up: bool = False
     scheduled_follow_up_label: str | None = None
 
