@@ -26,7 +26,7 @@
           type="search"
           enterkeyhint="search"
           autocomplete="off"
-          placeholder="Nom ou ville"
+          placeholder="Nom, ville ou PHP 8.2"
           class="h-full min-w-0 flex-1 border-0 bg-transparent text-base text-[var(--app-ink)] outline-none placeholder:text-[var(--app-ink-soft)] @4xl:text-sm"
           @focus="isSearchOpen = true"
         />

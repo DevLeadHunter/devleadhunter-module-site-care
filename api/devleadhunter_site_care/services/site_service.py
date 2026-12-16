@@ -6,9 +6,9 @@ import re
 import secrets
 import unicodedata
 from dataclasses import dataclass, field
-from typing import Any
+from typing import Any, ClassVar
 
-from sqlalchemy import ColumnElement, and_, func, select
+from sqlalchemy import ColumnElement, String, and_, cast, func, select
 from sqlalchemy.orm import Session
 
 from core.clock import naive_utc_now
@@ -93,6 +93,8 @@ class SiteListing:
 
 class SiteService:
     """Lists, checks and edits the sites of an owner."""
+
+    _SOFTWARE_VERSION: ClassVar[re.Pattern[str]] = re.compile(r"(?:php|wordpress|joomla|prestashop|drupal) \d[\d.]*")
 
     def list_sites(
         self,
@@ -226,9 +228,13 @@ class SiteService:
             text: The words typed.
 
         Returns:
-            The filter, on the form the list's search compares.
+            The filter, on the form the list's search compares; a software and its version (« PHP 8.2 ») is
+            looked for in what was seen on the sites instead.
         """
-        return SiteCareSite.search_text.like(f"%{cls.folded(text)}%")
+        folded_text: str = cls.folded(text)
+        if cls._SOFTWARE_VERSION.fullmatch(folded_text):
+            return func.lower(cast(SiteCareSite.points, String)).like(f"%{folded_text}%")
+        return SiteCareSite.search_text.like(f"%{folded_text}%")
 
     @staticmethod
     def summary_of(site: SiteCareSite, rules: WritingRules) -> SiteSummary:

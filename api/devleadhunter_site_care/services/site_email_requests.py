@@ -6,6 +6,7 @@ and the page), then its one follow-up.
 from __future__ import annotations
 
 from dataclasses import dataclass
+from typing import ClassVar
 
 from sqlalchemy.orm import Session
 
@@ -46,17 +47,46 @@ class SiteEmailRewrite:
 @dataclass(frozen=True)
 class SiteEmailRequest:
     """
-    The first email of a site, as the core's writer is asked for it.
+    The first email of a site or its follow-up, as the core's writer is asked for it.
 
     Attributes:
         recipient_email: Where it goes.
         recipient_name: Who receives it.
         brief: What it must say, with the module's own message to fall back on.
+        is_first_email: False for a follow-up.
     """
 
     recipient_email: str
     recipient_name: str
     brief: ProspectEmailBrief
+    is_first_email: bool
+
+
+class FirstEmailEssentials:
+    """What a first email says in so many words, whoever wrote it: who writes, the terms of the price, how to say no."""
+
+    REFUSAL: ClassVar[str] = "un simple non suffit"
+    NO_FOLLOW_UP: ClassVar[str] = "je ne relancerai pas"
+    PAID_ONCE: ClassVar[str] = "une seule fois"
+    PAID_AFTERWARDS: ClassVar[str] = "après la correction"
+
+    @classmethod
+    def are_all_in(cls, body: str, brief: ProspectEmailBrief) -> bool:
+        """
+        Whether an email written for a brief says all a first email must.
+
+        Args:
+            body: The text of the email.
+            brief: The brief it answers.
+
+        Returns:
+            False when the sender's name, the way to say no, or the terms of a price the brief gives are missing.
+        """
+        said: str = body.lower().replace(" ", " ")
+        expected: list[str] = [brief.sender.name.lower(), cls.REFUSAL.removeprefix("un "), cls.NO_FOLLOW_UP]
+        if brief.offer:
+            expected += [cls.PAID_ONCE, cls.PAID_AFTERWARDS]
+        return all(words in said for words in expected)
 
 
 class SiteEmailRequests:
@@ -104,14 +134,18 @@ class SiteEmailRequests:
         )
         wording: LeadWording = LeadWordings.of(written_point, site.host, outdated_software=outdated_software)
         price_cents: int | None = settings.price_of(summary.correction_of(written_point))
+        sender: ProspectEmailSender = self._sender_of(settings)
         instructions: list[str] = [
+            f"Après « Bonjour, », la première phrase te présente en entier, seule : « Je suis {sender.name}, "
+            f"{sender.presentation}. ».",
             "Dis ce qui a été vu en une phrase simple, puis ce que cela risque de lui coûter s’il ne fait rien, "
             "avec ce que les faits en disent.",
             "Dis ce que tu fais pour lui et ce qu’il y gagne. S’il a déjà quelqu’un pour son site, il peut lui "
             "transmettre ce mail.",
             "Donne la page préparée pour lui, où tout est expliqué avec la façon de le vérifier lui-même, en "
-            "recopiant son adresse telle quelle.",
-            "Juste avant « Bonne journée, », la phrase pour dire non.",
+            "recopiant son adresse telle quelle, à la fin de sa phrase.",
+            f"Juste avant « Bonne journée, », la phrase pour dire non, avec ces mots : « {FirstEmailEssentials.REFUSAL} » "
+            f"et « {FirstEmailEssentials.NO_FOLLOW_UP} ».",
         ]
         if outdated_software is not None:
             instructions.append(
@@ -119,6 +153,11 @@ class SiteEmailRequests:
             )
         if price_cents is None:
             instructions.append("Dis que tu donnes le prix de la correction avant de commencer.")
+        else:
+            instructions.append(
+                f"Le prix garde ses deux conditions, avec ces mots : « {FirstEmailEssentials.PAID_ONCE} » et "
+                f"« {FirstEmailEssentials.PAID_AFTERWARDS} »."
+            )
         if rewrite is not None:
             instructions.extend(
                 [
@@ -131,7 +170,7 @@ class SiteEmailRequests:
         brief: ProspectEmailBrief = ProspectEmailBrief(
             purpose="Prévenir l’entreprise d’un problème vu sur son site et proposer de le corriger.",
             recipient_name=site.business_name,
-            sender=self._sender_of(settings),
+            sender=sender,
             facts=[
                 *self._business_facts(site),
                 f"Ce qui a été vu sur son site, en le regardant comme un visiteur : {written_point.fact}",
@@ -149,7 +188,9 @@ class SiteEmailRequests:
             link_url=send_service.page_url(site),
             fallback=WrittenProspectEmail(subject=fallback_message.subject, paragraphs=fallback_message.paragraphs),
         )
-        return SiteEmailRequest(recipient_email=site.email, recipient_name=site.business_name, brief=brief)
+        return SiteEmailRequest(
+            recipient_email=site.email, recipient_name=site.business_name, brief=brief, is_first_email=True
+        )
 
     def follow_up_of(
         self, db: Session, site: SiteCareSite, settings: OwnerSettings, *, rewrite: SiteEmailRewrite | None = None
@@ -223,7 +264,9 @@ class SiteEmailRequests:
             link_url=send_service.page_url(site),
             fallback=WrittenProspectEmail(subject=fallback_message.subject, paragraphs=fallback_message.paragraphs),
         )
-        return SiteEmailRequest(recipient_email=site.email, recipient_name=site.business_name, brief=brief)
+        return SiteEmailRequest(
+            recipient_email=site.email, recipient_name=site.business_name, brief=brief, is_first_email=False
+        )
 
     @staticmethod
     def refusal_of(db: Session, site: SiteCareSite, settings: OwnerSettings) -> str | None:

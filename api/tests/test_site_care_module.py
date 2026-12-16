@@ -48,6 +48,7 @@ from devleadhunter_site_care.services.assistant_service import AssistantService
 from devleadhunter_site_care.services.email_away_from_site import EmailAwayFromSite
 from devleadhunter_site_care.services.search_service import search_service
 from devleadhunter_site_care.services.send_service import SendService
+from devleadhunter_site_care.services.site_email_requests import FirstEmailEssentials
 from devleadhunter_site_care.services.site_reader import HackSign, HiddenGamblingLink, SiteReader, SiteReading
 from devleadhunter_site_care.services.watch_service import watch_service
 from devleadhunter_site_care.services.worker import site_care_worker
@@ -540,6 +541,32 @@ class TestEmailsReadAgainInTheAssistant:
         assert rewritten.status_code == 200
         assert not any("Trop long" in instruction for instruction in written_briefs[0].instructions)
         assert any("Trop long" in instruction for instruction in written_briefs[1].instructions)
+
+    def test_an_email_that_forgets_who_writes_the_terms_or_the_refusal_gives_way_to_the_module_s_own(
+        self,
+        client: TestClient,
+        auth_headers: dict[str, str],
+        site_to_write: dict[str, Any],
+        written_briefs: list[ProspectEmailBrief],
+    ) -> None:
+        stream_path: str = f"{_SITES}/{site_to_write['id']}/email-draft/stream"
+
+        draft_line: str = client.post(stream_path, json={}, headers=auth_headers).text.split("event: draft")[1]
+
+        assert '"is_written_by_model":false' in draft_line
+        assert "Texte." not in draft_line and written_briefs[0].fallback.paragraphs[1][:40] in draft_line
+
+    def test_an_email_that_says_all_a_first_email_must_is_kept(self, written_briefs: list[ProspectEmailBrief]) -> None:
+        brief = SimpleNamespace(sender=SimpleNamespace(name="Léo Guillaume"), offer="La correction coûte 190 €.")
+        complete: str = (
+            "Je suis Léo Guillaume, développeur web. Pour 190\u00a0€, une seule fois, payée après la correction. "
+            "Un simple non suffit, je ne relancerai pas."
+        )
+
+        assert FirstEmailEssentials.are_all_in(complete, brief)
+        assert not FirstEmailEssentials.are_all_in(complete.replace("une seule fois, ", ""), brief)
+        assert not FirstEmailEssentials.are_all_in(complete.replace("Je suis Léo Guillaume, d", "D"), brief)
+        assert not FirstEmailEssentials.are_all_in(complete.replace("Un simple non suffit, j", "J"), brief)
 
     def test_the_email_written_is_kept_with_the_owner_s_changes_until_another_is_asked_or_it_leaves(
         self,

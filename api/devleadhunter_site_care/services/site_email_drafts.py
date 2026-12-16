@@ -17,6 +17,7 @@ from sqlalchemy.orm import Session
 
 from core.clock import naive_utc_now
 from core.database import SessionLocal
+from core.product_modules.notification_detail import WrittenProspectEmail
 from services.prospect_email_writer import ProspectEmailProgress, ProspectEmailWriting, prospect_email_writer
 
 from devleadhunter_site_care.models.site import SiteCareSite
@@ -26,7 +27,7 @@ from devleadhunter_site_care.schemas.site_email import (
     SiteEmailDraftProgress,
     SiteEmailDraftRecipient,
 )
-from devleadhunter_site_care.services.site_email_requests import SiteEmailRequest
+from devleadhunter_site_care.services.site_email_requests import FirstEmailEssentials, SiteEmailRequest
 from devleadhunter_site_care.services.site_service import SiteCareError
 
 logger = logging.getLogger(__name__)
@@ -184,11 +185,17 @@ class SiteEmailDrafts:
             logger.warning("[SiteCare] the email to %s was not written", request.recipient_email, exc_info=True)
             await steps.put(SiteEmailDraftFailure(detail=cls.FAILURE))
             return
+        email: WrittenProspectEmail = written.email
+        says_the_essentials: bool = not request.is_first_email or FirstEmailEssentials.are_all_in(
+            email.body, request.brief
+        )
+        if not says_the_essentials:
+            email = request.brief.fallback
         await steps.put(
             SiteEmailDraft(
-                subject=written.email.subject,
-                body=cls.with_the_link_ending_its_paragraph(written.email.body, request.brief.link_url),
-                is_written_by_model=written.is_written_by_model,
+                subject=email.subject,
+                body=cls.with_the_link_ending_its_paragraph(email.body, request.brief.link_url),
+                is_written_by_model=written.is_written_by_model and says_the_essentials,
             )
         )
 

@@ -179,6 +179,15 @@ class TestToContact:
         assert found["main_issues"][0]["label"] == "Tous les soucis (3)"
         assert (nothing["rows"], nothing["empty_label"]) == ([], "Aucun résultat")
 
+    def test_a_software_and_its_version_narrow_the_list_to_the_sites_that_run_it(
+        self, client: TestClient, auth_headers: dict[str, str], three_sites: dict[str, SiteCareSite]
+    ) -> None:
+        running_it = client.get(f"{_API}/to-contact?q=PHP 7.4", headers=auth_headers).json()
+        running_another = client.get(f"{_API}/to-contact?q=php 8.2", headers=auth_headers).json()
+
+        assert [row["business_name"] for row in running_it["rows"]] == ["Plomberie Guevel"]
+        assert running_another["rows"] == []
+
     def test_the_count_of_each_tab_of_the_older_list_follows_the_filter(
         self, client: TestClient, auth_headers: dict[str, str], three_sites: dict[str, SiteCareSite]
     ) -> None:
