@@ -618,7 +618,7 @@ class HomePageFacts:
             "gacor", "maxwin", "togel", "taruhan", "ramalan", "angka", "terlengkap", "tebak",
         }
     )  # fmt: skip
-    _WORDS_PER_SMALL_FRENCH_WORD: ClassVar[int] = 20
+    _WORDS_A_SMALL_FRENCH_WORD_VOUCHES_FOR: ClassVar[int] = 20
     _SMALL_FRENCH_WORDS: ClassVar[frozenset[str]] = frozenset(
         {
             "le", "la", "les", "des", "et", "pour", "vous", "nous", "votre", "notre", "sur", "dans", "une", "du",
@@ -893,12 +893,14 @@ class HomePageFacts:
             text: A title, the words of a link, the beginning of a page.
 
         Returns:
-            True when it holds at least two of the small words of French (« le », « de », « pour »…) and they are
-            one word in twenty or more: a long page in Turkish holds « de » and « en » a few times too.
+            True when it holds at least two different small words of French (« le », « de », « pour »…) and they
+            are one word in twenty or more: a page in Turkish holds « de » and « en » a few times too.
         """
         words: list[str] = re.findall(r"[^\W\d_]+", text.lower())
-        small_words: int = sum(1 for word in words if word in cls._SMALL_FRENCH_WORDS)
-        return small_words >= 2 and small_words * cls._WORDS_PER_SMALL_FRENCH_WORD >= len(words)
+        small_words: list[str] = [word for word in words if word in cls._SMALL_FRENCH_WORDS]
+        return len(set(small_words)) >= 2 and len(small_words) * cls._WORDS_A_SMALL_FRENCH_WORD_VOUCHES_FOR >= len(
+            words
+        )
 
     @classmethod
     def is_written_for_another_country(cls, text: str) -> bool:

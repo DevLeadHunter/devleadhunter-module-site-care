@@ -104,6 +104,7 @@ class TestPlantedWords:
             ("Canlı bahis sitesi: güncel giriş adresi", True),
             ("Situs slot gacor dan togel terpercaya", True),
             ("Güncel Giriş: %150 + 200 Free Spin", True),
+            ("En iyi bahis siteleri 2026: en güvenilir deneme bonusu veren siteler", True),
             ("Peut-on jouer au casino en ligne pour de l’argent ?", False),
             ("Tramadol : nouvelles règles de prescription", False),
             ("il Viagra è disponibile in farmacia senza ricetta", False),

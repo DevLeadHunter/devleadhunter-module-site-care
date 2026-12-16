@@ -177,6 +177,7 @@ class SiteNotificationCases:
         settings: OwnerSettings = owner_settings_service.get(db, site.user_id)
         page_url: str = send_service.page_url(site)
         try:
+            await send_service.refuse_a_missing_mailbox(db, site, settings)
             await send_service.send_first_message(
                 db,
                 site,

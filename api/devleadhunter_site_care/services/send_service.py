@@ -678,11 +678,7 @@ class SendService:
         Raises:
             SiteCareError: The message cannot leave, or not at that time; the reason is in French.
         """
-        recipient_email: str | None = site.email
-        if recipient_email:
-            db.commit()
-            if await mailbox_check.is_missing(recipient_email):
-                raise SiteCareError(self.MISSING_MAILBOX_REFUSAL.format(email=recipient_email))
+        await self.refuse_a_missing_mailbox(db, site, settings)
         message: OutgoingMessage | None = None
         has_page_link: bool = with_page_link
         if subject is not None and body is not None:
@@ -796,6 +792,28 @@ class SendService:
         )
         if planned is None or not scheduled_email_service.cancel(db, site.user_id, planned.id):
             raise SiteCareError("Aucun mail n’attend de partir pour ce site.")
+
+    async def refuse_a_missing_mailbox(self, db: Session, site: SiteCareSite, settings: OwnerSettings) -> None:
+        """
+        Ask the mail server of a site's address whether the mailbox exists, before a first message leaves for it.
+
+        A site whose message is refused anyway is not asked about. The database connection is given back while
+        the server answers.
+
+        Args:
+            db: Active database session.
+            site: The site.
+            settings: The owner's settings.
+
+        Raises:
+            SiteCareError: The server says the mailbox does not exist; the reason is in French.
+        """
+        recipient_email: str | None = site.email
+        if not recipient_email or self.first_message_refusal(db, site, settings) is not None:
+            return
+        db.commit()
+        if await mailbox_check.is_missing(recipient_email):
+            raise SiteCareError(self.MISSING_MAILBOX_REFUSAL.format(email=recipient_email))
 
     async def send_first_message(
         self,
