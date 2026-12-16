@@ -70,6 +70,22 @@ class WatchLine:
 
 
 @dataclass(frozen=True)
+class _SiteDueForARecheck:
+    """
+    A site whose check is old, as a pass reads it again.
+
+    Attributes:
+        site_id: The site.
+        website: Its address.
+        was_found_hacked: Whether its last check found it hacked.
+    """
+
+    site_id: int
+    website: str
+    was_found_hacked: bool
+
+
+@dataclass(frozen=True)
 class WatchSiteChange:
     """
     What the last readings found on one site that the reading before had not.
@@ -314,10 +330,10 @@ class WatchService:
             return
         self._next_pass_after = now_monotonic + self._SECONDS_BETWEEN_PASSES
         with SessionLocal() as db:
-            due: list[tuple[int, str]] = [
-                (site_id, website)
-                for site_id, website in db.execute(
-                    select(SiteCareSite.id, SiteCareSite.website)
+            due: list[_SiteDueForARecheck] = [
+                _SiteDueForARecheck(site_id, website, StoredHackPoint.is_told(points))
+                for site_id, website, points in db.execute(
+                    select(SiteCareSite.id, SiteCareSite.website, SiteCareSite.points)
                     .where(self._is_due_for_a_recheck())
                     .order_by(SiteCareSite.checked_at)
                     .limit(self._SITES_PER_PASS)
@@ -326,17 +342,22 @@ class WatchService:
         if not due:
             return
         async with SiteReader() as reader:
-            readings: list[SiteReading] = [await HackSignReader.read_site(reader, website) for _, website in due]
+            readings: list[SiteReading] = [
+                await HackSignReader.read_site_again(
+                    reader, due_site.website, was_found_hacked=due_site.was_found_hacked
+                )
+                for due_site in due
+            ]
         with SessionLocal() as db:
             event_id_before_pass: int = watch_notifier.latest_event_id(db)
-            for (site_id, _), reading in zip(due, readings, strict=True):
-                site: SiteCareSite | None = db.get(SiteCareSite, site_id)
+            for due_site, reading in zip(due, readings, strict=True):
+                site: SiteCareSite | None = db.get(SiteCareSite, due_site.site_id)
                 if site is None or site.archived_at is not None:
                     continue
                 await site_service.apply_reading(db, site, reading, owner_settings_service.get(db, site.user_id))
             db.commit()
             pass_notifications: list[WatchNotification] = watch_notifier.notifications_of_pass(
-                db, [site_id for site_id, _ in due], event_id_before_pass, naive_utc_now()
+                db, [due_site.site_id for due_site in due], event_id_before_pass, naive_utc_now()
             )
         await watch_notifier.send(pass_notifications)
 
@@ -372,7 +393,7 @@ class WatchService:
             if event.kind == WatchEventKind.UNREACHABLE.value:
                 is_still_holding: bool = site.status == SiteStatus.UNREACHABLE.value
             elif event.kind == WatchEventKind.HACKED.value:
-                is_still_holding = self._is_still_hacked(site)
+                is_still_holding = StoredHackPoint.is_told(site.points)
             else:
                 is_still_holding = self._point_to_fix(site, event.point_key) is not None
             if is_still_holding:
@@ -418,14 +439,6 @@ class WatchService:
     def _uncapitalized(sentence: str) -> str:
         """A sentence that follows a colon."""
         return sentence[:1].lower() + sentence[1:]
-
-    @staticmethod
-    def _is_still_hacked(site: SiteCareSite) -> bool:
-        """Whether the site's last check still finds hidden gambling links (a later check may have ruled it out)."""
-        return any(
-            point["key"] == PointKey.HACKED.value and point["state"] == PointState.FIX.value
-            for point in site.points or []
-        )
 
     def _hacked_line(self, event: SiteCareWatchEvent, site: SiteCareSite, now: datetime) -> WatchLine:
         return WatchLine(

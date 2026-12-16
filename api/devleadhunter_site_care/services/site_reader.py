@@ -248,6 +248,44 @@ class SiteReading:
             return AddressDoubt.VISIBLE_GAMBLING_LINK
         return None
 
+    @property
+    def shows_a_hack(self) -> bool:
+        """Whether the reading holds what a sheet tells as a hack: hidden gambling links, or a sure sign."""
+        return self.has_hidden_gambling_link or any(sign.is_sure for sign in self.hack_signs)
+
+    @property
+    def emails_that_can_be_written_to(self) -> list[str]:
+        """The addresses the page shows, without those on a domain that has no mail server."""
+        return self.without_addresses_that_receive_no_mail(self.emails)
+
+    def without_addresses_that_receive_no_mail(self, emails: list[str]) -> list[str]:
+        """
+        Addresses found for the site, without those on a domain the check found without a mail server.
+
+        Args:
+            emails: The addresses.
+
+        Returns:
+            Those that can be written to, in the same order.
+        """
+        return [email for email in emails if not self.has_no_mail_server_for(email)]
+
+    def has_no_mail_server_for(self, email: str) -> bool:
+        """
+        Whether the check found that the domain of an address receives no mail.
+
+        Args:
+            email: The address.
+
+        Returns:
+            True when the domain was looked up and has no mail server: the site's own, or the domain of an address
+            its home page shows. False when it has one, when the lookup failed, and for a domain never looked up.
+        """
+        domain: str = email.split("@")[-1]
+        if domain == SiteAddress.mail_domain_of(self.host):
+            return self.has_mail_server is False
+        return self.shown_mail_domains.get(domain) is False
+
     def to_json(self) -> dict[str, Any]:
         """The reading as a JSON-ready dictionary."""
         stored: dict[str, Any] = asdict(self)
@@ -657,10 +695,13 @@ class HomePageFacts:
             html: The page's HTML.
 
         Returns:
-            The text, without scripts, styles and tags.
+            The text, without scripts, styles, comments and tags. A script or a style that never closes is code
+            to the end of the page, as a browser reads it: a heavy page is cut short in the middle of one.
         """
         without_code: str = re.sub(r"<script.*?</script>|<style.*?</style>", " ", html, flags=re.IGNORECASE | re.DOTALL)
-        return re.sub(r"\s+", " ", re.sub(r"<[^>]+>", " ", without_code))
+        without_comments: str = re.sub(r"<!--.*?-->", " ", without_code, flags=re.DOTALL)
+        shown: str = re.sub(r"<(?:script|style)[\s>].*", " ", without_comments, flags=re.IGNORECASE | re.DOTALL)
+        return re.sub(r"\s+", " ", re.sub(r"<[^>]+>", " ", shown))
 
     @classmethod
     def emails_of(cls, html: str, visible: str) -> list[str]:

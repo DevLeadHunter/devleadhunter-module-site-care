@@ -19,6 +19,7 @@ from core.clock import naive_utc_now
 from core.product_modules.contract import ENTRY_POINT_GROUP, ModuleEmailRefusal
 from core.product_modules.notification_detail import ProspectEmailBrief, WrittenProspectEmail
 from enums.prospect_search import CandidateRejectReason, CandidateStatus
+from enums.scheduled_email_status import ScheduledEmailStatus
 from migrations.run_migrations import _all_migrations
 from models.email_log import EmailLog
 from models.prospect_db import ProspectDB
@@ -37,7 +38,7 @@ from services.prospect_email_writer import (
     ProspectEmailWriting,
 )
 
-from devleadhunter_site_care.catalog import PointState
+from devleadhunter_site_care.catalog import HackSignKind, PointKey, PointState
 from devleadhunter_site_care.migrations import add_site_care_page_last_opened_at
 from devleadhunter_site_care.models.site import SiteCareSite
 from devleadhunter_site_care.models.watch_event import SiteCareWatchEvent
@@ -45,7 +46,8 @@ from devleadhunter_site_care.module import SiteCareModule
 from devleadhunter_site_care.services import owner_settings_service as owner_settings_service_module
 from devleadhunter_site_care.services.assistant_service import AssistantService
 from devleadhunter_site_care.services.search_service import search_service
-from devleadhunter_site_care.services.site_reader import HiddenGamblingLink, SiteReader, SiteReading
+from devleadhunter_site_care.services.send_service import SendService
+from devleadhunter_site_care.services.site_reader import HackSign, HiddenGamblingLink, SiteReader, SiteReading
 from devleadhunter_site_care.services.watch_service import watch_service
 from devleadhunter_site_care.services.worker import site_care_worker
 
@@ -360,6 +362,21 @@ class TestSheet:
         assert again.status_code == 409 and again.json()["detail"].startswith("Déjà écrit le")
         assert len(sender_configured) == 1
 
+    def test_an_address_on_a_domain_without_a_mail_server_is_not_written_to(
+        self, client: TestClient, auth_headers: dict[str, str], db: Session, site_to_write: dict[str, Any]
+    ) -> None:
+        site = db.get(SiteCareSite, site_to_write["id"])
+        site.email = "contact@ancien-domaine.test"
+        site.reading = {**site.reading, "shown_mail_domains": {"ancien-domaine.test": False}}
+        db.commit()
+
+        sent = client.post(f"{_SITES}/{site_to_write['id']}/send", json={}, headers=auth_headers)
+
+        assert (sent.status_code, sent.json()["detail"]) == (
+            409,
+            "contact@ancien-domaine.test ne reçoit pas de courrier : son domaine n’a pas de serveur de mail.",
+        )
+
     def test_a_reply_shows_on_the_line(
         self,
         client: TestClient,
@@ -409,6 +426,31 @@ class TestSheet:
         assert (nothing_found["tab"], nothing_found["email"]) == ("no_email", None)
         assert (found["tab"], found["email"]) == ("to_write", "contact@jardinsguillot.test")
         assert kept["email"] == "contact@jardinsguillot.test"
+
+    def test_an_address_of_the_source_whose_domain_has_no_mail_server_gives_way_to_the_one_found_on_the_pages(
+        self,
+        client: TestClient,
+        auth_headers: dict[str, str],
+        db: Session,
+        owner: User,
+        core_search: ProspectSearch,
+        readings: dict[str, SiteReading],
+        emails_found_on_sites: dict[str, str],
+    ) -> None:
+        host, address_without_mail = "bellanger-electricite.test", "contact@ancien-domaine.test"
+        _candidate(db, owner, core_search, "Bellanger Électricité", host, email=address_without_mail)
+        readings[host] = reading_of(
+            host,
+            powered_by="PHP/7.4.33",
+            emails=[address_without_mail],
+            shown_mail_domains={"ancien-domaine.test": False},
+        )
+        emails_found_on_sites[host] = "bellanger.electricite@orange.fr"
+
+        _run_search(client, auth_headers, trades=[], country="FR", cities=[], count=10)
+
+        site = db.scalars(select(SiteCareSite)).one()
+        assert (site.email, site.email_source) == ("bellanger.electricite@orange.fr", "site")
 
     def test_a_site_taken_out_of_the_list_is_gone(
         self, client: TestClient, auth_headers: dict[str, str], site_to_write: dict[str, Any]
@@ -637,6 +679,36 @@ class TestEmailsReadAgainInTheAssistant:
         assert sent_label == "Mail envoyé à contact@jardins-guillot.test"
         assert [payload["subject"] for payload in sender_configured] == ["Objet relu"]
 
+    def test_the_module_s_own_message_planned_for_later_is_kept_as_it_will_leave(
+        self,
+        client: TestClient,
+        auth_headers: dict[str, str],
+        db: Session,
+        owner: User,
+        site_to_write: dict[str, Any],
+        site_care_module_installed: SiteCareModule,
+        sender_configured: list[dict[str, Any]],
+    ) -> None:
+        site = db.get(SiteCareSite, site_to_write["id"])
+        site.told_point_lost_at = CHECK_DAY
+        db.commit()
+        send_at: str = (naive_utc_now() + timedelta(hours=9)).isoformat()
+
+        client.post(f"{_SITES}/{site.id}/send", json={"send_at": send_at}, headers=auth_headers)
+        db.refresh(site)
+        kept_email: dict[str, Any] = dict(site.email_draft)
+        planned: ScheduledEmail = db.query(ScheduledEmail).one()
+        planned.status = ScheduledEmailStatus.SENDING.value
+        db.commit()
+        asyncio.run(
+            site_care_module_installed.send_scheduled_email(
+                db, user_id=owner.id, record_key=str(site.id), subject=planned.subject, body=planned.body_text
+            )
+        )
+
+        assert (kept_email["subject"], kept_email["body"]) == (planned.subject, planned.body_text)
+        assert [payload["subject"] for payload in sender_configured] == [planned.subject]
+
     def test_the_assistant_offers_to_write_the_emails_then_prepares_them(
         self, db: Session, owner: User, site_to_write: dict[str, Any], monkeypatch: pytest.MonkeyPatch
     ) -> None:
@@ -657,6 +729,384 @@ class TestEmailsReadAgainInTheAssistant:
         )
         assert prepared.email_review is not None
         assert (prepared.email_review.record_ids, prepared.cards) == ([site_to_write["id"]], [])
+
+
+@pytest.mark.usefixtures("site_care_module_switched_on", "background_sessions")
+class TestCheckBeforeTheFirstMessage:
+    _HOST: str = "jardins-guillot.test"
+    _READ_AGAIN_AT: datetime = CHECK_DAY + timedelta(days=1)
+
+    @pytest.fixture(autouse=True)
+    def check_age_a_first_message_trusts(self) -> None:
+        """Here a check is trusted as long as in production: the sites of these tests were checked long ago."""
+
+    def test_a_site_that_no_longer_shows_its_problem_is_read_again_and_not_written_to(
+        self,
+        client: TestClient,
+        auth_headers: dict[str, str],
+        db: Session,
+        site_to_write: dict[str, Any],
+        readings: dict[str, SiteReading],
+        sender_configured: list[dict[str, Any]],
+    ) -> None:
+        readings[self._HOST] = reading_of(self._HOST, read_at=self._READ_AGAIN_AT)
+
+        sent = client.post(f"{_SITES}/{site_to_write['id']}/send", json={}, headers=auth_headers)
+
+        assert (sent.status_code, sent.json()["detail"]) == (409, SendService.CHANGED_SITE_REFUSAL)
+        assert sender_configured == []
+        site = db.get(SiteCareSite, site_to_write["id"])
+        assert (site.written_at, site.lead_point) == (None, None)
+
+    def test_a_site_whose_software_changed_is_not_written_to_and_its_kept_email_is_forgotten(
+        self,
+        client: TestClient,
+        auth_headers: dict[str, str],
+        db: Session,
+        site_to_write: dict[str, Any],
+        readings: dict[str, SiteReading],
+        sender_configured: list[dict[str, Any]],
+    ) -> None:
+        db.get(SiteCareSite, site_to_write["id"]).email_draft = {"subject": "PHP 7.4", "body": "Votre PHP 7.4…"}
+        db.commit()
+        readings[self._HOST] = reading_of(
+            self._HOST, powered_by="PHP/8.0.30", has_dmarc=False, read_at=self._READ_AGAIN_AT
+        )
+
+        sent = client.post(f"{_SITES}/{site_to_write['id']}/send", json={}, headers=auth_headers)
+
+        assert (sent.status_code, sent.json()["detail"]) == (409, SendService.CHANGED_SITE_REFUSAL)
+        assert sender_configured == []
+        site = db.get(SiteCareSite, site_to_write["id"])
+        db.refresh(site)
+        assert (site.lead_point, site.email_draft) == (PointKey.PHP.value, None)
+
+    def test_a_site_that_does_not_answer_is_not_written_to_and_keeps_its_sheet(
+        self,
+        client: TestClient,
+        auth_headers: dict[str, str],
+        db: Session,
+        site_to_write: dict[str, Any],
+        readings: dict[str, SiteReading],
+        sender_configured: list[dict[str, Any]],
+    ) -> None:
+        readings[self._HOST] = reading_of(self._HOST, status_code=503, read_at=self._READ_AGAIN_AT)
+
+        sent = client.post(f"{_SITES}/{site_to_write['id']}/send", json={}, headers=auth_headers)
+
+        assert (sent.status_code, sent.json()["detail"]) == (409, SendService.UNREAD_SITE_REFUSAL)
+        assert sender_configured == []
+        site = db.get(SiteCareSite, site_to_write["id"])
+        db.refresh(site)
+        assert (site.checked_at, site.lead_point) == (CHECK_DAY, PointKey.PHP.value)
+
+    def test_a_message_written_before_the_sheet_lost_a_point_never_leaves_and_one_written_since_does(
+        self,
+        client: TestClient,
+        auth_headers: dict[str, str],
+        db: Session,
+        site_to_write: dict[str, Any],
+        readings: dict[str, SiteReading],
+        sender_configured: list[dict[str, Any]],
+    ) -> None:
+        send_path: str = f"{_SITES}/{site_to_write['id']}/send"
+        old_message: dict[str, str] = {"subject": "PHP 7.4", "body": "Bonjour,\n\nVotre PHP 7.4…"}
+        new_message: dict[str, str] = {"subject": "PHP 8.0", "body": "Bonjour,\n\nVotre PHP 8.0…"}
+        in_nine_hours: str = (naive_utc_now() + timedelta(hours=9)).isoformat()
+        readings[self._HOST] = reading_of(
+            self._HOST, powered_by="PHP/8.0.30", has_dmarc=False, read_at=self._READ_AGAIN_AT
+        )
+
+        refusals = [
+            client.post(send_path, json=message, headers=auth_headers).json()["detail"]
+            for message in (old_message, old_message, {**old_message, "send_at": in_nine_hours})
+        ]
+        site = db.get(SiteCareSite, site_to_write["id"])
+        db.refresh(site)
+        site.email_draft = new_message
+        db.commit()
+        sent = client.post(send_path, json=new_message, headers=auth_headers)
+
+        assert refusals == [SendService.CHANGED_SITE_REFUSAL, *[SendService.OUTDATED_MESSAGE_REFUSAL] * 2]
+        assert sent.status_code == 200, sent.text
+        assert [payload["subject"] for payload in sender_configured] == ["PHP 8.0"]
+
+    def test_reading_a_site_again_forgets_its_kept_email_only_when_a_point_leaves_its_sheet(
+        self,
+        client: TestClient,
+        auth_headers: dict[str, str],
+        db: Session,
+        site_to_write: dict[str, Any],
+        readings: dict[str, SiteReading],
+    ) -> None:
+        recheck_path: str = f"{_SITES}/{site_to_write['id']}/recheck"
+        site = db.get(SiteCareSite, site_to_write["id"])
+        site.email_draft = {"subject": "PHP 7.4", "body": "Votre PHP 7.4…"}
+        db.commit()
+
+        readings[self._HOST] = reading_of(
+            self._HOST, powered_by="PHP/7.4.33", has_dmarc=False, read_at=self._READ_AGAIN_AT
+        )
+        client.post(recheck_path, headers=auth_headers)
+        db.refresh(site)
+        kept_while_the_sheet_tells_the_same = (site.email_draft is not None, site.told_point_lost_at)
+        readings[self._HOST] = reading_of(self._HOST, has_dmarc=False, read_at=self._READ_AGAIN_AT)
+        client.post(recheck_path, headers=auth_headers)
+        db.refresh(site)
+
+        assert kept_while_the_sheet_tells_the_same == (True, None)
+        assert (site.email_draft, site.told_point_lost_at) == (None, self._READ_AGAIN_AT)
+
+    def test_a_kept_email_does_not_outlive_a_check_that_could_not_read_the_site(
+        self,
+        client: TestClient,
+        auth_headers: dict[str, str],
+        db: Session,
+        site_to_write: dict[str, Any],
+        readings: dict[str, SiteReading],
+        sender_configured: list[dict[str, Any]],
+    ) -> None:
+        site_path: str = f"{_SITES}/{site_to_write['id']}"
+        old_message: dict[str, str] = {"subject": "PHP 7.4", "body": "Bonjour,\n\nVotre PHP 7.4…"}
+        site = db.get(SiteCareSite, site_to_write["id"])
+        site.email_draft = old_message
+        db.commit()
+
+        readings[self._HOST] = reading_of(self._HOST, status_code=503, read_at=self._READ_AGAIN_AT)
+        client.post(f"{site_path}/recheck", headers=auth_headers)
+        db.refresh(site)
+        after_the_silent_check = (site.email_draft, site.told_point_lost_at)
+        readings[self._HOST] = reading_of(
+            self._HOST, powered_by="PHP/8.0.30", has_dmarc=False, read_at=naive_utc_now().replace(microsecond=0)
+        )
+        client.post(f"{site_path}/recheck", headers=auth_headers)
+        sent = client.post(f"{site_path}/send", json=old_message, headers=auth_headers)
+
+        assert after_the_silent_check == (None, self._READ_AGAIN_AT)
+        assert (sent.status_code, sent.json()["detail"]) == (409, SendService.OUTDATED_MESSAGE_REFUSAL)
+        assert sender_configured == []
+
+    def test_an_email_planned_before_the_sheet_lost_a_point_does_not_leave_at_its_hour(
+        self,
+        client: TestClient,
+        auth_headers: dict[str, str],
+        db: Session,
+        owner: User,
+        site_to_write: dict[str, Any],
+        readings: dict[str, SiteReading],
+        site_care_module_installed: SiteCareModule,
+        sender_configured: list[dict[str, Any]],
+    ) -> None:
+        site_path: str = f"{_SITES}/{site_to_write['id']}"
+        in_nine_hours: str = (naive_utc_now() + timedelta(hours=9)).isoformat()
+        client.post(f"{site_path}/send", json={"send_at": in_nine_hours}, headers=auth_headers)
+        planned: ScheduledEmail = db.query(ScheduledEmail).one()
+        readings[self._HOST] = reading_of(
+            self._HOST, powered_by="PHP/8.0.30", has_dmarc=False, read_at=self._READ_AGAIN_AT
+        )
+
+        client.post(f"{site_path}/recheck", headers=auth_headers)
+        planned.status = ScheduledEmailStatus.SENDING.value
+        db.commit()
+        with pytest.raises(ModuleEmailRefusal) as refusal:
+            asyncio.run(
+                site_care_module_installed.send_scheduled_email(
+                    db,
+                    user_id=owner.id,
+                    record_key=str(site_to_write["id"]),
+                    subject=planned.subject,
+                    body=planned.body_text,
+                )
+            )
+
+        assert str(refusal.value) == SendService.OUTDATED_MESSAGE_REFUSAL
+        assert sender_configured == []
+
+    def test_a_site_whose_address_became_doubtful_is_a_sheet_that_changed_not_one_left_unread(
+        self,
+        client: TestClient,
+        auth_headers: dict[str, str],
+        db: Session,
+        site_to_write: dict[str, Any],
+        readings: dict[str, SiteReading],
+        sender_configured: list[dict[str, Any]],
+    ) -> None:
+        readings[self._HOST] = reading_of(
+            self._HOST, powered_by="PHP/7.4.33", has_gambling_title=True, read_at=self._READ_AGAIN_AT
+        )
+
+        sent = client.post(f"{_SITES}/{site_to_write['id']}/send", json={}, headers=auth_headers)
+
+        assert (sent.status_code, sent.json()["detail"]) == (409, SendService.CHANGED_SITE_REFUSAL)
+        assert sender_configured == []
+        site = db.get(SiteCareSite, site_to_write["id"])
+        db.refresh(site)
+        assert (site.checked_at, site.status) == (self._READ_AGAIN_AT, "doubtful_address")
+
+    def test_domain_settings_that_do_not_answer_leave_the_sheet_as_it_was(
+        self,
+        client: TestClient,
+        auth_headers: dict[str, str],
+        db: Session,
+        site_to_write: dict[str, Any],
+        readings: dict[str, SiteReading],
+        sender_configured: list[dict[str, Any]],
+    ) -> None:
+        readings[self._HOST] = reading_of(
+            self._HOST, powered_by="PHP/7.4.33", has_dmarc=None, read_at=self._READ_AGAIN_AT
+        )
+
+        sent = client.post(f"{_SITES}/{site_to_write['id']}/send", json={}, headers=auth_headers)
+
+        assert (sent.status_code, sent.json()["detail"]) == (409, SendService.UNREAD_SITE_REFUSAL)
+        assert sender_configured == []
+        site = db.get(SiteCareSite, site_to_write["id"])
+        db.refresh(site)
+        assert (site.checked_at, site.told_point_lost_at) == (CHECK_DAY, None)
+
+    def test_a_version_the_site_stopped_showing_is_a_point_its_sheet_lost(
+        self,
+        client: TestClient,
+        auth_headers: dict[str, str],
+        db: Session,
+        site_to_write: dict[str, Any],
+        readings: dict[str, SiteReading],
+        sender_configured: list[dict[str, Any]],
+    ) -> None:
+        readings[self._HOST] = reading_of(self._HOST, powered_by=None, has_dmarc=False, read_at=self._READ_AGAIN_AT)
+
+        sent = client.post(f"{_SITES}/{site_to_write['id']}/send", json={}, headers=auth_headers)
+
+        assert (sent.status_code, sent.json()["detail"]) == (409, SendService.CHANGED_SITE_REFUSAL)
+        assert sender_configured == []
+        site = db.get(SiteCareSite, site_to_write["id"])
+        db.refresh(site)
+        assert (site.checked_at, site.told_point_lost_at) == (self._READ_AGAIN_AT, self._READ_AGAIN_AT)
+
+    def test_a_hack_read_again_and_left_in_doubt_stays_on_the_sheet_and_is_not_written_about(
+        self,
+        client: TestClient,
+        auth_headers: dict[str, str],
+        db: Session,
+        owner: User,
+        core_search: ProspectSearch,
+        readings: dict[str, SiteReading],
+        sender_configured: list[dict[str, Any]],
+    ) -> None:
+        host = "bellanger-electricite.test"
+        _candidate(db, owner, core_search, "Bellanger Électricité", host)
+        readings[host] = reading_of(host, gambling_links=["bahis.example"], has_hidden_gambling_link=True)
+        _run_search(client, auth_headers, trades=[], country="FR", cities=[], count=10)
+        site_id: int = client.get(_SITES, headers=auth_headers).json()["sites"][0]["id"]
+        just_now: datetime = naive_utc_now().replace(microsecond=0)
+        readings[host] = reading_of(
+            host, hack_signs=[HackSign(kind=HackSignKind.OTHER_PAGE_FOR_GOOGLE.value, is_sure=False)], read_at=just_now
+        )
+
+        client.post(f"{_SITES}/{site_id}/recheck", headers=auth_headers)
+        sent = client.post(f"{_SITES}/{site_id}/send", json={}, headers=auth_headers)
+
+        assert (sent.status_code, sent.json()["detail"]) == (409, SendService.UNREAD_SITE_REFUSAL)
+        assert sender_configured == []
+        site = db.get(SiteCareSite, site_id)
+        db.refresh(site)
+        assert (site.checked_at, site.lead_point) == (just_now, PointKey.HACKED.value)
+
+    def test_a_hack_the_judge_left_in_doubt_is_neither_written_about_nor_taken_off_the_sheet(
+        self,
+        client: TestClient,
+        auth_headers: dict[str, str],
+        db: Session,
+        owner: User,
+        core_search: ProspectSearch,
+        readings: dict[str, SiteReading],
+        sender_configured: list[dict[str, Any]],
+    ) -> None:
+        host = "bellanger-electricite.test"
+        _candidate(db, owner, core_search, "Bellanger Électricité", host)
+        readings[host] = reading_of(host, gambling_links=["bahis.example"], has_hidden_gambling_link=True)
+        _run_search(client, auth_headers, trades=[], country="FR", cities=[], count=10)
+        site_id: int = client.get(_SITES, headers=auth_headers).json()["sites"][0]["id"]
+        readings[host] = reading_of(
+            host,
+            hack_signs=[HackSign(kind=HackSignKind.OTHER_PAGE_FOR_GOOGLE.value, is_sure=False)],
+            read_at=self._READ_AGAIN_AT,
+        )
+
+        sent = client.post(f"{_SITES}/{site_id}/send", json={}, headers=auth_headers)
+
+        assert (sent.status_code, sent.json()["detail"]) == (409, SendService.UNREAD_SITE_REFUSAL)
+        assert sender_configured == []
+        site = db.get(SiteCareSite, site_id)
+        db.refresh(site)
+        assert (site.checked_at, site.lead_point) == (CHECK_DAY, PointKey.HACKED.value)
+
+    def test_a_site_that_still_shows_it_is_written_to_once_read_again(
+        self,
+        client: TestClient,
+        auth_headers: dict[str, str],
+        db: Session,
+        site_to_write: dict[str, Any],
+        readings: dict[str, SiteReading],
+        sender_configured: list[dict[str, Any]],
+    ) -> None:
+        readings[self._HOST] = reading_of(
+            self._HOST, powered_by="PHP/7.4.33", has_dmarc=False, read_at=self._READ_AGAIN_AT
+        )
+
+        sent = client.post(f"{_SITES}/{site_to_write['id']}/send", json={}, headers=auth_headers)
+
+        assert sent.status_code == 200, sent.text
+        assert len(sender_configured) == 1
+        assert db.get(SiteCareSite, site_to_write["id"]).checked_at == self._READ_AGAIN_AT
+
+    def test_an_address_whose_domain_lost_its_mail_server_is_not_written_to_once_the_site_is_read_again(
+        self,
+        client: TestClient,
+        auth_headers: dict[str, str],
+        db: Session,
+        site_to_write: dict[str, Any],
+        readings: dict[str, SiteReading],
+        sender_configured: list[dict[str, Any]],
+    ) -> None:
+        email = "contact@ancien-domaine.test"
+        db.get(SiteCareSite, site_to_write["id"]).email = email
+        db.commit()
+        readings[self._HOST] = reading_of(
+            self._HOST,
+            powered_by="PHP/7.4.33",
+            has_dmarc=False,
+            emails=[email],
+            shown_mail_domains={"ancien-domaine.test": False},
+            read_at=self._READ_AGAIN_AT,
+        )
+
+        sent = client.post(f"{_SITES}/{site_to_write['id']}/send", json={}, headers=auth_headers)
+
+        assert (sent.status_code, sent.json()["detail"]) == (
+            409,
+            f"{email} ne reçoit pas de courrier : son domaine n’a pas de serveur de mail.",
+        )
+        assert sender_configured == []
+
+    def test_a_site_checked_an_hour_ago_is_written_to_without_another_reading(
+        self,
+        client: TestClient,
+        auth_headers: dict[str, str],
+        db: Session,
+        site_to_write: dict[str, Any],
+        readings: dict[str, SiteReading],
+        sender_configured: list[dict[str, Any]],
+    ) -> None:
+        checked_an_hour_ago = naive_utc_now() - timedelta(hours=1)
+        db.get(SiteCareSite, site_to_write["id"]).checked_at = checked_an_hour_ago
+        db.commit()
+        readings[self._HOST] = reading_of(self._HOST, read_at=self._READ_AGAIN_AT)
+
+        sent = client.post(f"{_SITES}/{site_to_write['id']}/send", json={}, headers=auth_headers)
+
+        assert sent.status_code == 200, sent.text
+        assert db.get(SiteCareSite, site_to_write["id"]).checked_at == checked_an_hour_ago
 
 
 @pytest.mark.usefixtures("site_care_module_switched_on", "background_sessions")
@@ -1071,6 +1521,35 @@ class TestCareAndWatch:
         assert [line["title"] for line in lines_while_hacked] == ["Un site piraté"]
         assert site.status == "doubtful_address"
         assert client.get("/api/v1/site-care/watch", headers=auth_headers).json()["today"] == []
+
+    def test_a_hack_the_watch_reads_again_and_leaves_in_doubt_stays_on_the_sheet(
+        self,
+        client: TestClient,
+        auth_headers: dict[str, str],
+        db: Session,
+        owner: User,
+        core_search: ProspectSearch,
+        readings: dict[str, SiteReading],
+    ) -> None:
+        host = "bellanger-electricite.test"
+        _candidate(db, owner, core_search, "Bellanger Électricité", host)
+        readings[host] = reading_of(host, gambling_links=["bahis.example"], has_hidden_gambling_link=True)
+        _run_search(client, auth_headers, trades=[], country="FR", cities=[], count=10)
+        site = db.execute(select(SiteCareSite)).scalars().one()
+        site.checked_at = naive_utc_now() - timedelta(days=30)
+        db.commit()
+        read_again_at: datetime = naive_utc_now().replace(microsecond=0)
+        readings[host] = reading_of(
+            host,
+            hack_signs=[HackSign(kind=HackSignKind.OTHER_PAGE_FOR_GOOGLE.value, is_sure=False)],
+            read_at=read_again_at,
+        )
+        watch_service._next_pass_after = 0.0
+
+        asyncio.run(watch_service.recheck_due_sites())
+
+        db.refresh(site)
+        assert (site.checked_at, site.lead_point) == (read_again_at, PointKey.HACKED.value)
 
     def test_an_old_check_is_refreshed_and_a_site_that_fell_is_noted(
         self,

@@ -91,6 +91,7 @@ class SiteCareModule(ProductModule):
         "add_site_care_found_at",
         "add_site_care_sent_message_body",
         "add_site_care_first_message_page",
+        "add_site_care_told_point_lost_at",
     )
 
     def load(self) -> None:

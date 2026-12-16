@@ -3,7 +3,8 @@
 from __future__ import annotations
 
 import asyncio
-from datetime import datetime
+from dataclasses import replace
+from datetime import datetime, timedelta
 from typing import Any
 
 import pytest
@@ -57,6 +58,22 @@ def _site(db: Session, owner: User, business_name: str, host: str, **facts: Any)
     )
     db.commit()
     return site
+
+
+def _give_a_prospect(db: Session, site: SiteCareSite) -> None:
+    """Tie a site to a prospect of the core, as a first message does for an address the core accepts."""
+    prospect = ProspectDB(
+        user_id=site.user_id,
+        name=site.business_name,
+        email=site.email,
+        category="paysagiste",
+        source="manual",
+        confidence=3,
+    )
+    db.add(prospect)
+    db.commit()
+    site.prospect_id = prospect.id
+    db.commit()
 
 
 def _notification(site: SiteCareSite, body: str, payload: dict[str, Any] | None = None) -> StoredNotification:
@@ -245,18 +262,7 @@ class TestTheFirstMessageFromANotification:
         self, db: Session, owner: User, sender_configured: list[dict[str, Any]]
     ) -> None:
         site = _site(db, owner, "Jardins Guillot", "jardins-guillot.test", powered_by="PHP/7.4.33")
-        prospect = ProspectDB(
-            user_id=owner.id,
-            name="Jardins Guillot",
-            email="contact@jardins-guillot.test",
-            category="paysagiste",
-            source="manual",
-            confidence=3,
-        )
-        db.add(prospect)
-        db.commit()
-        site.prospect_id = prospect.id
-        db.commit()
+        _give_a_prospect(db, site)
         page_url: str = f"http://localhost:3001/bilan/{site.page_slug}"
 
         label: str = asyncio.run(
@@ -278,6 +284,56 @@ class TestTheFirstMessageFromANotification:
         assert sender_configured[0]["html_body"].startswith(
             "<p>Bonjour,</p><p>Votre site tourne avec PHP 7.4.<br>Tout est noté ici : "
         )
+
+    def test_a_message_written_from_a_notification_older_than_the_point_the_sheet_lost_does_not_leave(
+        self, db: Session, owner: User, sender_configured: list[dict[str, Any]]
+    ) -> None:
+        host = "jardins-guillot.test"
+        site = _site(db, owner, "Jardins Guillot", host, powered_by="PHP/7.4.33")
+        updated_since = reading_of(host, powered_by="PHP/8.0.30", read_at=_RAISED_AT + timedelta(days=1))
+        asyncio.run(site_service.apply_reading(db, site, updated_since, owner_settings_service.get(db, owner.id)))
+        db.commit()
+
+        with pytest.raises(NotificationActionError, match="sa fiche n’annonce plus la même chose"):
+            asyncio.run(
+                SiteCareModule().send_notification_email(
+                    db,
+                    _notification(site, "nouveau point à corriger."),
+                    f"site-{site.id}",
+                    subject="La version de PHP de votre site",
+                    body="Bonjour,\n\nVotre site tourne avec PHP 7.4.",
+                )
+            )
+        assert sender_configured == []
+
+    def test_a_message_written_since_the_sheet_lost_a_point_leaves_from_a_notification_raised_before(
+        self, db: Session, owner: User, sender_configured: list[dict[str, Any]]
+    ) -> None:
+        host = "jardins-guillot.test"
+        site = _site(db, owner, "Jardins Guillot", host, powered_by="PHP/7.4.33")
+        _give_a_prospect(db, site)
+        updated_at: datetime = _RAISED_AT + timedelta(days=1)
+        updated_since = reading_of(host, powered_by="PHP/8.0.30", read_at=updated_at)
+        asyncio.run(site_service.apply_reading(db, site, updated_since, owner_settings_service.get(db, owner.id)))
+        db.commit()
+        case_key: str = f"site-{site.id}"
+        raised_before: StoredNotification = replace(
+            _notification(site, "nouveau point à corriger."),
+            emails_written_at={case_key: updated_at + timedelta(hours=1)},
+        )
+
+        label: str = asyncio.run(
+            SiteCareModule().send_notification_email(
+                db,
+                raised_before,
+                case_key,
+                subject="La version de PHP de votre site",
+                body="Bonjour,\n\nVotre site tourne avec PHP 8.0.",
+            )
+        )
+
+        assert label == "Mail envoyé à contact@jardins-guillot.test"
+        assert [payload["subject"] for payload in sender_configured] == ["La version de PHP de votre site"]
 
     def test_a_refusal_of_the_module_reaches_the_owner_in_french(
         self, db: Session, owner: User, sender_configured: list[dict[str, Any]]

@@ -8,8 +8,8 @@ nothing is submitted.
 
 A sign is sure when what was planted is recognised beyond doubt (gambling, counterfeits or a shop written for
 another country), or when the site answers the robot with a page its visitors cannot open. Anything an honest
-business could write stays unsure: a difference between two readers, words in French, the name of a medicine. An
-unsure sign is put to a judge, and never told to the owner without its answer.
+business could write stays unsure: a difference between two readers, words in French, the name of a medicine, a
+burst of posts. An unsure sign is put to a judge, and never told to the owner without its answer.
 """
 
 from __future__ import annotations
@@ -19,6 +19,8 @@ import logging
 import re
 import secrets
 from dataclasses import dataclass
+from datetime import UTC, datetime, timedelta
+from email.utils import parsedate_to_datetime
 from html import unescape
 from typing import ClassVar
 from urllib.parse import urljoin
@@ -53,7 +55,8 @@ class PlantedWords:
             r"\bonline\s+(?:casinos?|slots?|slot\s+machines?|poker|betting|gambling)\b",
             r"\b(?:slot\s+machines?|sportsbook|paito)\b",
             r"\b(?:pin\s?up\s+(?:casino|bet)|1win|mostbet|lambabet|8xbet|bet88|betboo|king\s?billy|playamo"
-            r"|7bit\s+casino|vegasnow|spinsy|cresus\s+casino|pinco\s+casino|nine\s+casino)\b",
+            r"|7bit\s+casino|vegasnow|spinsy|cresus\s+casino|pinco\s+casino|nine\s+casino|melbet|1xbet|22bet"
+            r"|betwinner|parimatch|vavada|william\s+hill\s+(?:app|casino|bet\w*|bonus\w*))\b",
             r"казино|пинко|ставки\s+на\s+спорт|카지노|토토\s?사이트|먹튀|カジノ|赌场|博彩|娱乐城|คาสิโน|สล็อต|แทงบอล",
             r"\breplica\s+(?:watch\w*|rolex|bags?|handbags?|shoes|jimmy|herm[eè]s|gucci|c[eé]line|armani)\b",
             r"\b(?:rolex|herm[eè]s|gucci|c[eé]line|armani|jimmy\s+choo)\s+replica\b|\bfake\s+(?:rolex|watches)\b",
@@ -74,6 +77,19 @@ class PlantedWords:
         re.IGNORECASE,
     )
     _GAMBLING_BUSINESS: ClassVar[re.Pattern[str]] = re.compile(r"casino|poker|\bpmu\b|paris\s+sportifs", re.IGNORECASE)
+    _CASINO_SUPERMARKET_DOMAINS: ClassVar[frozenset[str]] = frozenset(
+        {
+            "casino.fr",
+            "casinodrive.fr",
+            "casinomax.fr",
+            "casinoproximites.fr",
+            "geantcasino.fr",
+            "groupe-casino.fr",
+            "mescoursescasino.fr",
+            "petitcasino.fr",
+            "supercasino.fr",
+        }
+    )
 
     @classmethod
     def sells_what_a_hack_plants(cls, text: str) -> bool:
@@ -123,8 +139,11 @@ class PlantedWords:
 
         Returns:
             True when its address or its words name gambling, counterfeits and the like, even in passing (a hidden
-            list of partners may link to the town's casino, a hidden menu to a supermarket of that name).
+            list of partners may link to the town's casino). False for the supermarkets named « Casino », whose
+            own sites are known.
         """
+        if SiteAddress.mail_domain_of(link.host) in cls._CASINO_SUPERMARKET_DOMAINS:
+            return False
         searched: str = f"{link.href} {link.words}"
         return cls.sells_what_a_hack_plants(searched) or cls._WORTH_A_LOOK_IN_A_HIDDEN_LINK.search(searched) is not None
 
@@ -204,6 +223,10 @@ class ShownPage:
         "forbidden",
         "pardon our interruption",
     )
+    _VISITOR_REFUSAL_WORDS: ClassVar[tuple[str, ...]] = ("has been blocked", "requires javascript")
+    _LONGEST_REFUSAL_TEXT: ClassVar[int] = 2500
+    _TEXT_READ_FOR_A_REFUSAL: ClassVar[int] = 1500
+    _OPENING_LENGTH: ClassVar[int] = 400
 
     @classmethod
     def of(cls, page: ServedPage) -> ShownPage:
@@ -237,10 +260,25 @@ class ShownPage:
     @property
     def is_a_refusal(self) -> bool:
         """Whether the site refused this reader: an error status, or the short page of a firewall."""
+        return self._is_refused_with(self._REFUSAL_WORDS, self._TEXT_READ_FOR_A_REFUSAL)
+
+    @property
+    def refuses_a_visitor(self) -> bool:
+        """
+        Whether the site refused a visitor: an error status, or a short page that opens on a firewall's words.
+
+        Only its opening is read: a site's own short page names a captcha at its foot. « Has been blocked » and
+        « requires javascript » count for a visitor only: a scam also tells the phone it is sent to that it « has
+        been blocked ».
+        """
+        return self._is_refused_with((*self._REFUSAL_WORDS, *self._VISITOR_REFUSAL_WORDS), self._OPENING_LENGTH)
+
+    def _is_refused_with(self, refusal_words: tuple[str, ...], read_length: int) -> bool:
+        """Whether the page is an error, or a short one whose title or first characters hold a refusal's words."""
         if self.status_code >= 400:
             return True
-        shown: str = f"{self.title} {self.text[:1500]}".lower()
-        return len(self.text) < 2500 and any(words in shown for words in self._REFUSAL_WORDS)
+        shown: str = f"{self.title} {self.text[:read_length]}".lower()
+        return len(self.text) < self._LONGEST_REFUSAL_TEXT and any(words in shown for words in refusal_words)
 
     @property
     def excerpt(self) -> str:
@@ -304,6 +342,27 @@ class HiddenContent:
     texts: list[str]
 
 
+@dataclass(frozen=True)
+class FeedPost:
+    """
+    One post of a site's feed.
+
+    Attributes:
+        title: Its title.
+        address: Its address on the site.
+        published_at: When it was published (UTC), None when the feed does not say.
+    """
+
+    title: str
+    address: str
+    published_at: datetime | None
+
+    @property
+    def title_and_address(self) -> str:
+        """The post as it is told: its title, then its address."""
+        return f"« {self.title[:110]} » → {self.address}"
+
+
 class HackSignFacts:
     """Reads each sign of a hack out of what the site's readers were shown."""
 
@@ -327,7 +386,11 @@ class HackSignFacts:
     _FEED_ITEM: ClassVar[re.Pattern[str]] = re.compile(r"<item\b.*?</item>", re.IGNORECASE | re.DOTALL)
     _FEED_TITLE: ClassVar[re.Pattern[str]] = re.compile(r"<title>(.*?)</title>", re.IGNORECASE | re.DOTALL)
     _FEED_LINK: ClassVar[re.Pattern[str]] = re.compile(r"<link>(.*?)</link>", re.IGNORECASE | re.DOTALL)
+    _FEED_DATE: ClassVar[re.Pattern[str]] = re.compile(r"<pubDate>(.*?)</pubDate>", re.IGNORECASE | re.DOTALL)
     _FEED_ITEMS_READ: ClassVar[int] = 30
+    _POSTS_IN_A_BURST: ClassVar[int] = 8
+    _BURST_SPAN: ClassVar[timedelta] = timedelta(weeks=1)
+    _BURST_STAYS_WORTH_A_LOOK: ClassVar[timedelta] = timedelta(days=90)
     _REFRESH_TO_ANOTHER_ADDRESS: ClassVar[re.Pattern[str]] = re.compile(
         r"<meta[^>]+http-equiv=[\"']refresh[\"'][^>]+url=(?P<url>https?://[^\"'>\s]+)", re.IGNORECASE
     )
@@ -474,8 +537,8 @@ class HackSignFacts:
 
         Returns:
             The sign with the robot's page in a line; unsure while nothing planted is recognised on it. None when
-            both readers see the same page, when the robot is refused, or when the visitor's page shows too few
-            words to tell an unrecognised page from it.
+            both readers see the same page, when the robot is refused, or when the visitor was not shown the site
+            (a page drawn by a script, a firewall's refusal): nothing then tells an unrecognised page from it.
         """
         if shown_to_google.is_a_refusal or not shown_to_google.is_substantial:
             return None
@@ -484,7 +547,7 @@ class HackSignFacts:
         if home_page.is_substantial and home_page.is_the_same_page_as(shown_to_google):
             return None
         is_planted: bool = cls._is_planted(shown_to_google, home_page, counts_a_shop=True)
-        if not is_planted and not home_page.is_substantial:
+        if not is_planted and (not home_page.is_substantial or home_page.refuses_a_visitor):
             return None
         return HackSign(
             kind=HackSignKind.OTHER_PAGE_FOR_GOOGLE.value,
@@ -509,7 +572,9 @@ class HackSignFacts:
             The sign with the robot's page in a line, None when the robot is refused, told the page is missing, or
             served the site's own page. Sure when the visitor is told the page is missing while the robot is
             served one, or when what hacks plant is recognised on it (a shop's own page for a missing address
-            says « add to cart » too: that alone proves nothing when the visitor is served the same).
+            says « add to cart » too: that alone proves nothing when the visitor is served the same). Where a
+            firewall refuses the visitor that page, the robot may be served the site's own: only what hacks plant
+            is a sign there.
         """
         if shown_to_visitor is None or shown_to_google.status_code != 200:
             return None
@@ -522,7 +587,8 @@ class HackSignFacts:
             shown_to_google.has_the_title_of(shown_to_visitor) or shown_to_google.is_the_same_page_as(shown_to_visitor)
         )
         is_planted: bool = cls._is_planted(shown_to_google, home_page, counts_a_shop=not is_the_same_for_the_visitor)
-        if is_the_same_for_the_visitor and not is_planted:
+        is_refused_to_the_visitor: bool = not is_missing_for_the_visitor and shown_to_visitor.refuses_a_visitor
+        if (is_the_same_for_the_visitor or is_refused_to_the_visitor) and not is_planted:
             return None
         return HackSign(
             kind=HackSignKind.GHOST_PAGE_FOR_GOOGLE.value,
@@ -595,38 +661,85 @@ class HackSignFacts:
         )
 
     @classmethod
-    def spam_posts_sign(cls, feed: str, home_page: ShownPage) -> HackSign | None:
+    def spam_posts_sign(cls, feed: str, home_page: ShownPage, read_at: datetime) -> HackSign | None:
         """
-        The sign of posts published on the site that sell what hacks plant.
+        The sign of posts a hack published on the site.
 
         Args:
             feed: The site's feed (RSS).
             home_page: The home page as a visitor sees it, next to which the unsure posts are judged.
+            read_at: When the feed is read (UTC).
 
         Returns:
             The sign with each such post's title and address: sure for posts planted beyond doubt, unsure for
-            those an honest business could have written (in French, about a medicine) or written in another
-            alphabet. None when every post could plainly be the business's.
+            those an honest business could have written (in French, about a medicine), written in another
+            alphabet, or published in a burst, whatever they sell: eight or more within a week, in the last
+            three months (a small business writes a post now and then, a hack fills the site). None when every
+            post could plainly be the business's.
         """
-        planted_beyond_doubt: list[str] = []
-        worth_a_look: list[str] = []
-        for item in cls._FEED_ITEM.findall(feed)[: cls._FEED_ITEMS_READ]:
-            title: str = cls._feed_text(cls._FEED_TITLE.search(item))
-            post: str = f"« {title[:110]} » → {cls._feed_text(cls._FEED_LINK.search(item))}"
-            if PlantedWords.is_planted_beyond_doubt(title):
-                planted_beyond_doubt.append(post)
-            elif PlantedWords.sells_what_a_hack_plants(title) or HomePageFacts.is_in_another_alphabet(title):
-                worth_a_look.append(post)
+        posts: list[FeedPost] = cls._feed_posts(feed)
+        planted_beyond_doubt: list[FeedPost] = [
+            post for post in posts if PlantedWords.is_planted_beyond_doubt(post.title)
+        ]
         if planted_beyond_doubt:
-            return HackSign(kind=HackSignKind.SPAM_POSTS.value, details=planted_beyond_doubt[: cls._DETAILS_KEPT])
-        if worth_a_look:
             return HackSign(
                 kind=HackSignKind.SPAM_POSTS.value,
-                details=worth_a_look[: cls._DETAILS_KEPT],
-                is_sure=False,
-                compared_with=home_page.excerpt,
+                details=[post.title_and_address for post in planted_beyond_doubt[: cls._DETAILS_KEPT]],
             )
-        return None
+        worth_a_look: list[FeedPost] = [
+            post
+            for post in posts
+            if PlantedWords.sells_what_a_hack_plants(post.title) or HomePageFacts.is_in_another_alphabet(post.title)
+        ] or cls._burst_of_posts(posts, read_at)
+        if not worth_a_look:
+            return None
+        return HackSign(
+            kind=HackSignKind.SPAM_POSTS.value,
+            details=[post.title_and_address for post in worth_a_look[: cls._DETAILS_KEPT]],
+            is_sure=False,
+            compared_with=home_page.excerpt,
+        )
+
+    @classmethod
+    def _feed_posts(cls, feed: str) -> list[FeedPost]:
+        """The latest posts of a feed, in its order."""
+        return [
+            FeedPost(
+                title=cls._feed_text(cls._FEED_TITLE.search(item)),
+                address=cls._feed_text(cls._FEED_LINK.search(item)),
+                published_at=cls._feed_date(cls._FEED_DATE.search(item)),
+            )
+            for item in cls._FEED_ITEM.findall(feed)[: cls._FEED_ITEMS_READ]
+        ]
+
+    @classmethod
+    def _burst_of_posts(cls, posts: list[FeedPost], read_at: datetime) -> list[FeedPost]:
+        """The posts of the latest week that holds a burst of them, none when no recent week does."""
+        dates: list[datetime] = sorted(
+            (post.published_at for post in posts if post.published_at is not None), reverse=True
+        )
+        for last_date in dates:
+            if read_at - last_date > cls._BURST_STAYS_WORTH_A_LOOK:
+                break
+            burst: list[FeedPost] = [
+                post
+                for post in posts
+                if post.published_at is not None and timedelta(0) <= last_date - post.published_at <= cls._BURST_SPAN
+            ]
+            if len(burst) >= cls._POSTS_IN_A_BURST:
+                return burst
+        return []
+
+    @staticmethod
+    def _feed_date(found: re.Match[str] | None) -> datetime | None:
+        """The date a feed's tag holds, in UTC; None when the tag is missing or holds no date."""
+        if found is None:
+            return None
+        try:
+            published_at: datetime = parsedate_to_datetime(found.group(1).strip())
+            return published_at.astimezone(UTC).replace(tzinfo=None) if published_at.tzinfo else published_at
+        except (TypeError, ValueError, OverflowError):
+            return None
 
     @staticmethod
     def _feed_text(found: re.Match[str] | None) -> str:
@@ -703,7 +816,7 @@ class HackSignReader:
     """
     Reads a site as its other readers see it, over a site reader's open connections.
 
-    Each site costs seven requests at most beyond its home page.
+    Each reading of a site costs seven requests at most beyond its home page.
     """
 
     GOOGLE_ROBOT_HEADERS: ClassVar[dict[str, str]] = {
@@ -742,6 +855,32 @@ class HackSignReader:
         reading: SiteReading = await reader.read(website)
         await cls(reader).read_into(reading)
         return reading
+
+    @classmethod
+    async def read_site_again(cls, reader: SiteReader, website: str, *, was_found_hacked: bool) -> SiteReading:
+        """
+        Read a site already checked.
+
+        A hack that no longer shows is looked for a second time: one file the server refused that once must not
+        take a hack off a sheet.
+
+        Args:
+            reader: The open reader.
+            website: The site's address.
+            was_found_hacked: Whether the site's last check found it hacked.
+
+        Returns:
+            The complete reading. When the first one lost the hack, the second one, unless it holds less of the
+            hack than the first: the site did not answer, or none of the signs the first one kept shows any more.
+        """
+        reading: SiteReading = await cls.read_site(reader, website)
+        if not was_found_hacked or reading.shows_a_hack:
+            return reading
+        second_reading: SiteReading = await cls.read_site(reader, website)
+        holds_less_of_the_hack: bool = not second_reading.was_read or (
+            bool(reading.hack_signs) and not second_reading.hack_signs
+        )
+        return reading if holds_less_of_the_hack else second_reading
 
     async def read_into(self, reading: SiteReading) -> None:
         """
@@ -818,7 +957,7 @@ class HackSignReader:
         if reading.cms == "WordPress":
             feed: ShownPage | None = await self._page_as(urljoin(home_page.url, "/feed/"), {})
             if feed is not None and feed.status_code == 200:
-                self._add(signs, HackSignFacts.spam_posts_sign(feed.html, home_page))
+                self._add(signs, HackSignFacts.spam_posts_sign(feed.html, home_page, reading.read_at))
 
     async def _sent_elsewhere_sign(self, reading: SiteReading, home_page: ShownPage) -> HackSign | None:
         """What a phone coming from Google is shown, following the nearly empty page that sends it on at once."""

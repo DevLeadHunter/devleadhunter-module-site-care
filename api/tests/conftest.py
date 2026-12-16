@@ -9,7 +9,7 @@ site: a check is given the reading it would have made.
 """
 
 from collections.abc import Iterator
-from datetime import datetime
+from datetime import datetime, timedelta
 from types import SimpleNamespace
 from typing import Any
 
@@ -44,6 +44,7 @@ from devleadhunter_site_care.services.open_map import (
     OpenMapDirectory,
     TownLocator,
 )
+from devleadhunter_site_care.services.send_service import SendService
 from devleadhunter_site_care.services.site_email_finder import SiteEmailFinder
 from devleadhunter_site_care.services.site_reader import SiteAddress, SiteReading
 from devleadhunter_site_care.services.wordpress_releases import WordPressReleases
@@ -128,6 +129,12 @@ def proof_photographs(monkeypatch: pytest.MonkeyPatch) -> dict[str, Any]:
     return photographs
 
 
+@pytest.fixture(autouse=True)
+def check_age_a_first_message_trusts(monkeypatch: pytest.MonkeyPatch) -> None:
+    """No site is read again before its first message: the tests of that reading say how long a check is trusted."""
+    monkeypatch.setattr(SendService, "CHECK_AGE_A_FIRST_MESSAGE_TRUSTS", timedelta.max)
+
+
 @pytest.fixture
 def site_care_module_switched_on(db: Session, site_care_module_installed: SiteCareModule) -> SiteCareModule:
     """The module switched on in the test database, the way the super admin does it."""
@@ -195,7 +202,7 @@ def emails_found_on_sites(monkeypatch: pytest.MonkeyPatch) -> dict[str, str]:
     """The address the search of a site's pages finds for its business, by host; a host missing here gives none."""
     found_by_host: dict[str, str] = {}
 
-    async def find(_self: SiteEmailFinder, website: str) -> str | None:
+    async def find(_self: SiteEmailFinder, website: str, _reading: SiteReading) -> str | None:
         return found_by_host.get(SiteAddress.bare_host(SiteAddress.host_of(website)))
 
     monkeypatch.setattr(SiteEmailFinder, "find", find)

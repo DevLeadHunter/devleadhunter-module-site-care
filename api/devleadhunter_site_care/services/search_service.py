@@ -468,7 +468,7 @@ class SearchService:
         found_email: str | None = None
         if is_kept and self._lacks_an_email(site, reading):
             async with gate:
-                found_email = await email_finder.find(site.website)
+                found_email = await email_finder.find(site.website, reading)
         return CheckedSite(
             site=site,
             reading=reading,
@@ -486,12 +486,20 @@ class SearchService:
             return checked_site
         return replace(checked_site, city=await town_locator.town_at(business.latitude, business.longitude))
 
-    @staticmethod
-    def _lacks_an_email(site: SiteToRead, reading: SiteReading) -> bool:
+    @classmethod
+    def _lacks_an_email(cls, site: SiteToRead, reading: SiteReading) -> bool:
         """Whether neither a business's source nor its home page gave an address, on a site whose pages can be read."""
-        shown_email: str | None = BusinessEmail.among(reading.emails, site.host, reading.host_on_another_domain)
-        has_an_email: bool = bool(site.email) or shown_email is not None
+        shown_email: str | None = BusinessEmail.among(
+            reading.emails_that_can_be_written_to, site.host, reading.host_on_another_domain
+        )
+        has_an_email: bool = cls._source_email(site, reading) is not None or shown_email is not None
         return not has_an_email and reading.was_read
+
+    @staticmethod
+    def _source_email(site: SiteToRead, reading: SiteReading) -> str | None:
+        """The address a business's source gave, None when it gave none or its domain has no mail server."""
+        email: str = (site.email or "").strip().lower()
+        return email if email and not reading.has_no_mail_server_for(email) else None
 
     @staticmethod
     def _is_kept(keep_rule: KeepRule, summary: SiteSummary) -> bool:
@@ -534,10 +542,11 @@ class SearchService:
             search.completed_at = naive_utc_now()
         db.commit()
 
-    @staticmethod
-    def _new_site(search: SiteCareSearch, checked_site: CheckedSite) -> SiteCareSite:
+    @classmethod
+    def _new_site(cls, search: SiteCareSearch, checked_site: CheckedSite) -> SiteCareSite:
         """The site of a business a search keeps, before its first check is stored on it."""
         business: SiteToRead = checked_site.site
+        source_email: str | None = cls._source_email(business, checked_site.reading)
         return SiteCareSite(
             user_id=search.user_id,
             search_id=search.id,
@@ -549,8 +558,8 @@ class SearchService:
             website=business.website[:500],
             host=business.host[:190],
             phone=business.phone,
-            email=(business.email or "").strip().lower() or None,
-            email_source="listing" if business.email else None,
+            email=source_email,
+            email_source="listing" if source_email else None,
             google_rating=business.google_rating,
             google_reviews_count=business.google_reviews_count,
             google_maps_url=business.google_maps_url,

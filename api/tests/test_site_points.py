@@ -352,3 +352,42 @@ class TestHomePage:
             reading.read_at,
             reading.emails,
         )
+
+
+class TestAddressesThatReceiveMail:
+    def test_an_address_on_a_domain_without_a_mail_server_is_left_out_of_a_reading_s_choice(self) -> None:
+        reading = reading_of(
+            "jardins-guillot.test",
+            emails=["contact@ancien-domaine.test", "jardins.guillot@orange.fr", "contact@jardins-guillot.test"],
+            shown_mail_domains={"ancien-domaine.test": False},
+        )
+
+        assert reading.emails_that_can_be_written_to == ["jardins.guillot@orange.fr", "contact@jardins-guillot.test"]
+
+    def test_the_site_s_own_domain_without_a_mail_server_takes_no_address_wherever_it_was_read(self) -> None:
+        reading = reading_of(
+            "jardins-guillot.test",
+            emails=["contact@jardins-guillot.test"],
+            has_mail_server=False,
+            shown_mail_domains={},
+        )
+
+        assert reading.emails_that_can_be_written_to == []
+        assert reading.has_no_mail_server_for("alice@jardins-guillot.test")
+        assert not reading.has_no_mail_server_for("jardins.guillot@orange.fr")
+
+    def test_a_domain_whose_settings_did_not_answer_keeps_its_addresses(self) -> None:
+        reading = reading_of("jardins-guillot.test", has_mail_server=None, shown_mail_domains={"orange.fr": None})
+
+        assert not reading.has_no_mail_server_for("contact@jardins-guillot.test")
+        assert not reading.has_no_mail_server_for("jardins.guillot@orange.fr")
+
+
+class TestVisibleText:
+    def test_comments_and_a_script_never_closed_are_not_what_a_page_shows(self) -> None:
+        html = (
+            "<p>Paysagiste à Reims</p><!-- <a href='https://casino.example'>casino</a> -->"
+            "<styles-list>Nos jardins</styles-list><script>var casino = 'bonus';"
+        )
+
+        assert HomePageFacts.visible_text(html).split() == ["Paysagiste", "à", "Reims", "Nos", "jardins"]

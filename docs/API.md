@@ -235,8 +235,8 @@ type SiteDetail = {
 ```
 
 - Quand le site est à revoir (`tab = review`), `fixes`, `watches` et `offer` sont vides et `message` vaut `null`.
-- `can_send` est faux quand il n'y a pas d'adresse, que le message est déjà parti, ou que le cœur interdit le
-  contact.
+- `can_send` est faux quand il n'y a pas d'adresse, que son domaine n'a pas de serveur de mail, que le message est
+  déjà parti, ou que le cœur interdit le contact.
 - `stage` dit où en est le site : à contacter (`to_contact`), son premier mail attend son heure (`scheduled`), ou il
   a été écrit (`contacted`) ; `other` pour un site sans rien à écrire ou sans adresse. `timeline` et `mails` ne sont
   remplis que pour `scheduled` et `contacted`.
@@ -262,7 +262,7 @@ Depuis la v1.15.0, le dashboard lit ses listes sur les routes des « Écrans du 
 | `PATCH /site-care/sites/{id}` | `{ "email": "contact@exemple.fr" }` (une adresse vide retire celle du site) | `SiteDetail` |
 | `POST /site-care/sites/{id}/find-email` | | `SiteDetail` (son `email` est rempli quand une adresse est trouvée) |
 | `POST /site-care/sites/{id}/recheck` | | `SiteDetail` |
-| `POST /site-care/sites/{id}/send` | `SiteSendBody` : le message du module, ou un mail relu ailleurs (`subject` et `body`), maintenant ou à `send_at` | `SiteDetail` ; 409 avec la raison en `detail` quand l'envoi est refusé (dont « Un mail est programmé pour … ») |
+| `POST /site-care/sites/{id}/send` | `SiteSendBody` : le message du module, ou un mail relu ailleurs (`subject` et `body`), maintenant ou à `send_at` | `SiteDetail` ; 409 avec la raison en `detail` quand l'envoi est refusé (dont « Un mail est programmé pour … »). Un site contrôlé il y a plus de 12 heures est relu avant le premier mail : le mail ne part pas quand le site ne montre plus tout ce que sa fiche annonçait (un point à corriger ou à surveiller disparu, une autre version), ni quand la relecture n'a rien pu trancher (site qui ne répond pas, réglages du domaine sans réponse, piratage resté un doute) ; dans ce second cas la fiche reste comme elle était. Un mail relu ailleurs, écrit avant qu'un contrôle fasse perdre un point à la fiche (site changé, ou site qui n'a pas pu être lu), est refusé tant qu'un autre n'a pas été écrit |
 | `DELETE /site-care/sites/{id}/scheduled-email` | | `SiteDetail` (le message est de nouveau à écrire) ; 409 quand aucun mail n'attend de partir |
 | `POST /site-care/sites/{id}/email-draft/stream` | `SiteEmailDraftBody` : `{}` pour le mail gardé (le premier mail quand aucun ne l'est), `rewrite` pour en écrire un autre, ou la remarque sur le précédent | `text/event-stream` : `recipient` (`SiteEmailDraftRecipient`), des `progress` (`SiteEmailDraftProgress`), puis `draft` (`SiteEmailDraft`) ou `failure` (`SiteEmailDraftFailure`) ; le mail gardé arrive tout de suite après `recipient`, sans `progress` ; 409 quand aucun mail ne peut partir |
 | `PUT /site-care/sites/{id}/email-draft` | `SiteEmailDraftChanges` : le mail gardé tel que l'utilisateur l'a retouché | 204 ; 409 quand aucun mail n'a été écrit |

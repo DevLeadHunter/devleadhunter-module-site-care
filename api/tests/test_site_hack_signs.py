@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import asyncio
+from datetime import UTC, datetime, timedelta
+from email.utils import format_datetime
 from types import SimpleNamespace
 
 import httpx
@@ -39,6 +41,7 @@ _INDONESIAN_GAMBLING_WORDS: str = (
     "Daftar situs slot online gacor terpercaya hari ini, bandar togel resmi dengan kemenangan paling gampang. "
     "Tempat bermain slot dan togel setiap hari, akses pasti untuk semua pemain. "
 )
+_READ_AT: datetime = datetime(2026, 12, 15, 20, 0)
 _UNRELATED_FRENCH_SHOP_WORDS: str = (
     "Clavier de remplacement pour ordinateur portable, livraison rapide. Chargeur, batterie, écran, coque et "
     "accessoires informatiques à prix réduit. Commandez aujourd’hui votre clavier compatible, garantie un an. "
@@ -69,6 +72,8 @@ class TestPlantedWords:
             "online essay writing services",
             "Биткоин миксер | bitcoin mixer",
             "Pin Up Casino Türkiye",
+            "melbet officiel : guide d’inscription pas à pas",
+            "William Hill app Android: account verificatie, bonus",
         ],
     )
     def test_what_a_hack_plants_is_recognised_in_any_language(self, text: str) -> None:
@@ -84,6 +89,7 @@ class TestPlantedWords:
             "Ford Escort RS à vendre",
             "Fiat 600 (Replica)",
             "Restaurant à Pornic",
+            "William Hill rejoint notre équipe",
             "toto",
         ],
     )
@@ -118,6 +124,7 @@ class TestPlantedWords:
             ("https://atelier.example/essayage", "Essayez nos services"),
             ("https://partage.example/?u=notre-specialiste", "Un spécialiste de la commercialisation"),
             ("https://bureau.example/", "Nous sommes ébahis"),
+            ("https://www.geantcasino.fr/courses", "Géant Casino"),
         ):
             assert not PlantedWords.may_mark_a_hidden_link(link(honest_href, honest_label))
 
@@ -240,6 +247,22 @@ class TestAnotherPageForGoogle:
         assert HackSignFacts.other_page_sign(_HOME_PAGE, firewall_page) is None
         assert HackSignFacts.other_page_sign(home_drawn_by_a_script, unrecognised) is None
 
+    def test_a_visitor_who_was_not_shown_the_site_proves_nothing_against_the_robot_s_page(self) -> None:
+        cut_in_a_script = ShownPage.of(
+            ServedPage(200, _HOME_URL, f"<html><head><script>var words = '{_GARDEN_WORDS * 40}';")
+        )
+        refused_by_a_firewall = ShownPage.of(
+            ServedPage(200, _HOME_URL, f"<p>Your request has been blocked. {'Contact the site owner. ' * 40}</p>")
+        )
+        own_page = _view("Jardins Guillot, paysagiste", _UNRELATED_FRENCH_SHOP_WORDS)
+        gambling_page = _view("Situs Slot Gacor Terpercaya", _INDONESIAN_GAMBLING_WORDS)
+
+        assert cut_in_a_script.text.strip() == ""
+        for home_page in (cut_in_a_script, refused_by_a_firewall):
+            assert HackSignFacts.other_page_sign(home_page, own_page) is None
+            planted = HackSignFacts.other_page_sign(home_page, gambling_page)
+            assert planted is not None and planted.is_sure
+
     def test_a_planted_page_is_sure_even_when_the_visitor_s_page_shows_few_words(self) -> None:
         home_with_few_words = ShownPage.of(ServedPage(200, _HOME_URL, "<title>Jardins Guillot</title><p>Bienvenue</p>"))
         gambling_page = _view("Situs Slot Gacor Terpercaya", _INDONESIAN_GAMBLING_WORDS)
@@ -275,6 +298,34 @@ class TestPageThatDoesNotExist:
         assert HackSignFacts.ghost_page_sign(_HOME_PAGE, _HOME_PAGE, self._MISSING_FOR_THE_VISITOR) is None
         assert HackSignFacts.ghost_page_sign(_HOME_PAGE, robot_told_it_is_missing, robot_told_it_is_missing) is None
         assert HackSignFacts.ghost_page_sign(_HOME_PAGE, own_missing_page, None) is None
+
+    def test_a_site_whose_firewall_refuses_the_visitor_may_serve_the_robot_its_own_page(self) -> None:
+        challenge = ShownPage.of(
+            ServedPage(200, _HOME_URL, "<p>This site requires Javascript to work, please enable it.</p>")
+        )
+        own_page = _view("Vivez la vie de jardin - Jardins Guillot", _UNRELATED_FRENCH_SHOP_WORDS)
+        gambling_page = _view("Ramalan Angka Togel Toto", _INDONESIAN_GAMBLING_WORDS)
+
+        assert HackSignFacts.ghost_page_sign(challenge, own_page, challenge) is None
+        planted = HackSignFacts.ghost_page_sign(challenge, gambling_page, challenge)
+        assert planted is not None and planted.is_sure
+
+    def test_a_page_missing_for_the_visitor_stays_a_sign_whatever_the_home_page_names_at_its_foot(self) -> None:
+        home_naming_a_captcha = ShownPage.of(
+            ServedPage(
+                200, _HOME_URL, f"<title>Jardins Guillot</title><p>{_GARDEN_WORDS * 3} Site protégé par reCAPTCHA.</p>"
+            )
+        )
+        missing = ShownPage.of(ServedPage(404, _HOME_URL, "<title>Page introuvable</title>"))
+        unrecognised = _view(
+            "Apotheke Sonnenhof", "Unsere Apotheke berät Sie gern zu allen Fragen der Gesundheit. " * 12
+        )
+
+        assert not home_naming_a_captcha.refuses_a_visitor
+        sign = HackSignFacts.ghost_page_sign(home_naming_a_captcha, unrecognised, missing)
+        assert sign is not None and sign.is_sure
+        doubt = HackSignFacts.other_page_sign(home_naming_a_captcha, unrecognised)
+        assert doubt is not None and not doubt.is_sure
 
 
 class TestSentElsewhereFromGoogle:
@@ -338,16 +389,22 @@ class TestPublicFiles:
         assert HackSignFacts.spam_sitemaps_sign(honest) is None
 
     @staticmethod
-    def _feed(*titles: str) -> str:
+    def _feed(*titles: str, published_at: list[datetime] | None = None) -> str:
         items = "".join(
-            f"<item><title><![CDATA[{title}]]></title><link>https://{_HOST}/article-{number}/</link></item>"
+            f"<item><title><![CDATA[{title}]]></title><link>https://{_HOST}/article-{number}/</link>"
+            + (
+                f"<pubDate>{format_datetime(published_at[number - 1].replace(tzinfo=UTC))}</pubDate>"
+                if published_at
+                else ""
+            )
+            + "</item>"
             for number, title in enumerate(titles, start=1)
         )
         return f'<?xml version="1.0"?><rss><channel><title>Jardins Guillot</title>{items}</channel></rss>'
 
     def test_a_post_that_sells_what_hacks_plant_is_told_with_its_address(self) -> None:
         sign = HackSignFacts.spam_posts_sign(
-            self._feed("Quel gazon choisir ?", "Best Online Casinos of 2026"), _HOME_PAGE
+            self._feed("Quel gazon choisir ?", "Best Online Casinos of 2026"), _HOME_PAGE, _READ_AT
         )
 
         assert sign is not None
@@ -355,11 +412,15 @@ class TestPublicFiles:
         assert sign.details == [f"« Best Online Casinos of 2026 » → https://{_HOST}/article-2/"]
 
     def test_posts_an_honest_business_could_have_written_are_left_to_the_judge(self) -> None:
-        in_another_alphabet = HackSignFacts.spam_posts_sign(self._feed("한국 미국 시차를 넘나드는 일정표"), _HOME_PAGE)
-        in_french = HackSignFacts.spam_posts_sign(
-            self._feed("Les dangers du casino en ligne pour les jeunes"), _HOME_PAGE
+        in_another_alphabet = HackSignFacts.spam_posts_sign(
+            self._feed("한국 미국 시차를 넘나드는 일정표"), _HOME_PAGE, _READ_AT
         )
-        about_a_medicine = HackSignFacts.spam_posts_sign(self._feed("Tramadol : nouvelles règles"), _HOME_PAGE)
+        in_french = HackSignFacts.spam_posts_sign(
+            self._feed("Les dangers du casino en ligne pour les jeunes"), _HOME_PAGE, _READ_AT
+        )
+        about_a_medicine = HackSignFacts.spam_posts_sign(
+            self._feed("Tramadol : nouvelles règles"), _HOME_PAGE, _READ_AT
+        )
 
         for sign in (in_another_alphabet, in_french, about_a_medicine):
             assert sign is not None
@@ -370,11 +431,57 @@ class TestPublicFiles:
 
         assert (
             HackSignFacts.spam_posts_sign(
-                self._feed("Quel gazon choisir ?", "Soirée au Casino de la plage"), _HOME_PAGE
+                self._feed("Quel gazon choisir ?", "Soirée au Casino de la plage"), _HOME_PAGE, _READ_AT
             )
             is None
         )
-        assert HackSignFacts.spam_posts_sign(unclosed_feed, _HOME_PAGE) is None
+        assert HackSignFacts.spam_posts_sign(unclosed_feed, _HOME_PAGE, _READ_AT) is None
+
+    def test_a_burst_of_posts_is_left_to_the_judge(self) -> None:
+        titles: list[str] = [f"Designer Shoulder Bag Heritage Edit {number}" for number in range(1, 11)]
+        three_a_day: list[datetime] = [_READ_AT - timedelta(hours=8 * number) for number in range(1, 11)]
+        one_a_week: list[datetime] = [_READ_AT - timedelta(weeks=number) for number in range(1, 11)]
+        a_year_ago: list[datetime] = [moment - timedelta(days=365) for moment in three_a_day]
+
+        sign = HackSignFacts.spam_posts_sign(self._feed(*titles, published_at=three_a_day), _HOME_PAGE, _READ_AT)
+
+        assert sign is not None
+        assert (sign.is_sure, sign.compared_with, len(sign.details)) == (
+            False,
+            "Jardins Guillot, paysagiste à Rennes",
+            5,
+        )
+        assert sign.details[0] == f"« Designer Shoulder Bag Heritage Edit 1 » → https://{_HOST}/article-1/"
+        for honest_rhythm in (one_a_week, a_year_ago, None):
+            assert (
+                HackSignFacts.spam_posts_sign(self._feed(*titles, published_at=honest_rhythm), _HOME_PAGE, _READ_AT)
+                is None
+            )
+
+    def test_a_burst_is_seen_under_the_posts_written_since(self) -> None:
+        titles: list[str] = [f"Designer Shoulder Bag Heritage Edit {number}" for number in range(1, 11)]
+        two_posts_then_a_burst: list[datetime] = [
+            _READ_AT - timedelta(days=1),
+            _READ_AT - timedelta(days=2),
+            *(_READ_AT - timedelta(days=21, hours=number) for number in range(8)),
+        ]
+
+        sign = HackSignFacts.spam_posts_sign(
+            self._feed(*titles, published_at=two_posts_then_a_burst), _HOME_PAGE, _READ_AT
+        )
+
+        assert sign is not None and not sign.is_sure
+        assert sign.details[0] == f"« Designer Shoulder Bag Heritage Edit 3 » → https://{_HOST}/article-3/"
+
+    def test_a_post_dated_outside_any_calendar_is_still_read(self) -> None:
+        feed = (
+            f"<rss><channel><item><title>Best Online Casinos of 2026</title><link>https://{_HOST}/a/</link>"
+            "<pubDate>Fri, 31 Dec 9999 23:59:59 -0100</pubDate></item></channel></rss>"
+        )
+
+        sign = HackSignFacts.spam_posts_sign(feed, _HOME_PAGE, _READ_AT)
+
+        assert sign is not None and sign.is_sure
 
 
 class SiteServedFromMemory(SiteReader):
@@ -408,6 +515,17 @@ class SiteServedFromMemory(SiteReader):
         )
         self.asked_pages.append((reader_name, url))
         return self._pages.get((reader_name, url)) or self._missing_pages.get(reader_name)
+
+
+class SiteReadFromAList(SiteReader):
+    """A reader that gives, read after read, the readings a test wrote."""
+
+    def __init__(self, readings: list[SiteReading]) -> None:
+        super().__init__()
+        self._readings: list[SiteReading] = list(readings)
+
+    async def read(self, website: str) -> SiteReading:
+        return self._readings.pop(0)
 
 
 class JudgeWithOneAnswer(HackJudge):
@@ -450,6 +568,46 @@ class TestReadingASite:
         assert reading.hack_signs == []
         assert (reading.home_html, reading.home_url) == ("", "")
         assert [name for name, _ in reader.asked_pages] == ["google", "phone", "google", "visitor", "visitor"]
+
+    def test_a_hack_that_one_reading_missed_is_looked_for_a_second_time(self) -> None:
+        hacked = reading_of(_HOST, hack_signs=[HackSign(kind=HackSignKind.SPAM_SITEMAPS.value)])
+
+        found_again = asyncio.run(
+            HackSignReader.read_site_again(
+                SiteReadFromAList([reading_of(_HOST), hacked]), _HOME_URL, was_found_hacked=True
+            )
+        )
+        never_found_hacked = asyncio.run(
+            HackSignReader.read_site_again(
+                SiteReadFromAList([reading_of(_HOST), hacked]), _HOME_URL, was_found_hacked=False
+            )
+        )
+        still_hacked = asyncio.run(
+            HackSignReader.read_site_again(SiteReadFromAList([hacked]), _HOME_URL, was_found_hacked=True)
+        )
+
+        assert found_again is hacked and still_hacked is hacked
+        assert not never_found_hacked.shows_a_hack
+
+    def test_a_second_reading_that_holds_less_of_a_hack_than_the_first_does_not_replace_it(self) -> None:
+        in_doubt = reading_of(
+            _HOST, hack_signs=[HackSign(kind=HackSignKind.OTHER_PAGE_FOR_GOOGLE.value, is_sure=False)]
+        )
+        clean = reading_of(_HOST)
+
+        kept_over_a_clean_reading = asyncio.run(
+            HackSignReader.read_site_again(
+                SiteReadFromAList([in_doubt, reading_of(_HOST)]), _HOME_URL, was_found_hacked=True
+            )
+        )
+        kept_over_a_silent_site = asyncio.run(
+            HackSignReader.read_site_again(
+                SiteReadFromAList([clean, reading_of(_HOST, status_code=503)]), _HOME_URL, was_found_hacked=True
+            )
+        )
+
+        assert kept_over_a_clean_reading is in_doubt
+        assert kept_over_a_silent_site is clean
 
     def test_a_site_that_serves_a_shop_to_google_is_read_as_hacked(self) -> None:
         japanese_shop = ServedPage(200, _HOME_URL, _html("腕時計 特別価格", _JAPANESE_SHOP_WORDS))

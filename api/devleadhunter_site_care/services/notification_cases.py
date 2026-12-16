@@ -179,6 +179,7 @@ class SiteNotificationCases:
                 settings,
                 with_page_link=page_url in body,
                 message=OutgoingMessage.of_text(subject, body),
+                message_written_since=notification.emails_written_at.get(case_key, notification.created_at),
             )
         except SiteCareError as error:
             raise NotificationActionError(str(error)) from error

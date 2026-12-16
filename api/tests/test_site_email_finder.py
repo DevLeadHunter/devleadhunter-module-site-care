@@ -6,6 +6,7 @@ import asyncio
 
 import httpx
 import pytest
+from conftest import reading_of
 
 from devleadhunter_site_care.services.site_email_finder import (
     BusinessEmail,
@@ -62,9 +63,10 @@ class PagesServedFromMemory(SiteReader):
         return self._pages.get(url)
 
 
-def _found(reader: SiteReader, website: str = _HOME_URL) -> str | None:
-    """What a search of one site's pages finds."""
-    return asyncio.run(SiteEmailFinder(reader).find(website))
+def _found(reader: SiteReader, website: str = _HOME_URL, **read_facts: object) -> str | None:
+    """What a search of one site's pages finds, after a reading of the site that found the given facts."""
+    reading = reading_of(SiteAddress.host_of(website), **read_facts)
+    return asyncio.run(SiteEmailFinder(reader).find(website, reading))
 
 
 class TestPageEmails:
@@ -171,6 +173,18 @@ class TestBusinessEmail:
         assert BusinessEmail.among(emails, _HOST) == "jardins.guillot@orange.fr"
         assert BusinessEmail.unexplained_domains(emails, _HOST) == ["studio-web.test"]
 
+    def test_an_example_left_on_a_public_mailbox_is_nobody_s_address(self) -> None:
+        assert BusinessEmail.among(["info@gmail.com", "contact@gmail.com"], _HOST) is None
+        assert BusinessEmail.among(["info@gmail.com", "jardins.guillot@gmail.com"], _HOST) == (
+            "jardins.guillot@gmail.com"
+        )
+
+    def test_the_mailbox_of_a_data_protection_officer_is_never_the_one_to_write_to(self) -> None:
+        assert BusinessEmail.among(["dpo@jardins-guillot.test"], _HOST) is None
+        assert BusinessEmail.among(["dpo@jardins-guillot.test", "alice@jardins-guillot.test"], _HOST) == (
+            "alice@jardins-guillot.test"
+        )
+
     def test_where_a_site_leads_under_another_name_only_an_address_named_after_it_is_taken(self) -> None:
         emails = ["une.autre.agence@orange.fr"]
 
@@ -208,6 +222,20 @@ class TestContactPageLinks:
         assert ContactPageLinks.of(html, _HOME_URL, _HOST) == [
             f"{_HOME_URL}index.php?option=com_contact&view=contact",
             f"{_HOME_URL}infos",
+        ]
+
+    def test_the_privacy_policy_and_the_terms_of_sale_come_after_the_legal_notice(self) -> None:
+        html = """
+        <a href="/politique-de-confidentialite">Vos données</a>
+        <a href="/vente">Conditions générales de vente</a>
+        <a href="/cookies">Cookies</a>
+        <a href="/informations">Mentions légales</a>
+        """
+
+        assert ContactPageLinks.of(html, _HOME_URL, _HOST) == [
+            f"{_HOME_URL}informations",
+            f"{_HOME_URL}politique-de-confidentialite",
+            f"{_HOME_URL}vente",
         ]
 
     def test_two_links_to_the_same_page_take_one_place(self) -> None:
@@ -289,6 +317,17 @@ class TestSiteEmailFinder:
 
         assert _found(reader) == "contact@guillot-paysage.test"
 
+    def test_an_address_on_a_domain_without_a_mail_server_is_passed_over_for_the_one_of_another_page(self) -> None:
+        reader = PagesServedFromMemory(
+            {
+                _HOME_URL: f'{_MAILTO_LINK}<a href="/contact">Contact</a>',
+                f"{_HOME_URL}contact": "<p>jardins.guillot@orange.fr</p>",
+            }
+        )
+
+        assert _found(reader, has_mail_server=False) == "jardins.guillot@orange.fr"
+        assert _found(reader) == _ADDRESS
+
     def test_the_agency_that_signs_many_sites_is_looked_up_once_and_never_taken(self) -> None:
         other_home_url = "https://www.garage-jacquet.test/"
         reader = PagesServedFromMemory(
@@ -300,7 +339,9 @@ class TestSiteEmailFinder:
         )
         finder = SiteEmailFinder(reader)
 
-        found = [asyncio.run(finder.find(url)) for url in (_HOME_URL, other_home_url)]
+        found = [
+            asyncio.run(finder.find(url, reading_of(SiteAddress.host_of(url)))) for url in (_HOME_URL, other_home_url)
+        ]
 
         assert found == [None, None]
         assert reader.asked_pages.count("https://studio-web.test/") == 1

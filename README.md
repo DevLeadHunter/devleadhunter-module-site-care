@@ -96,7 +96,7 @@ La page d'accueil lue comme un visiteur, et les réglages publics du nom de doma
 a l'air intact pour son propriétaire : la page d'accueil est donc relue sous deux autres identités (le robot de
 Google, puis un téléphone qui arrive de Google), une adresse qui n'existe pas est demandée comme le robot, et deux
 fichiers publics sont ouverts, `robots.txt` et, sur un site WordPress, son flux `/feed/`. Huit demandes au plus par
-site, page d'accueil comprise. Rien n'est envoyé au site, aucun dossier caché n'est demandé, aucune connexion n'est essayée. Les requêtes ne
+lecture, page d'accueil comprise. Rien n'est envoyé au site, aucun dossier caché n'est demandé, aucune connexion n'est essayée. Les requêtes ne
 sortent que vers l'internet public (`PublicOnlyAsyncTransport` du cœur). Douze points en sortent, en quatre familles : sécurité
 (cadenas, moteur PHP, logiciel du site, piratage), e-mails (adresse affichée, expéditeur reconnu, protection du nom),
 coordonnées (numéro de la fiche Google, numéro cliquable, année en bas de page), visibilité (lecture sur téléphone,
@@ -121,10 +121,29 @@ Un signe est sûr quand ce qui a été ajouté ne peut pas venir de l'entreprise
 une boutique écrits pour un autre pays, un autre alphabet, ou une page que le robot reçoit et que le visiteur ne peut
 pas ouvrir. Tout ce qu'une entreprise honnête pourrait avoir écrit reste un doute : une différence entre deux
 lecteurs (autre langue, page de commande, pare-feu), une phrase en français, le nom d'un médicament (une pharmacie
-écrit sur le tramadol), un lien caché vers le casino de la ville. Le modèle de langage du cœur dit alors si ce qui a
-été trouvé n'a rien à voir avec l'entreprise (`services/hack_judge.py`, 300 questions au plus par lancement du
+écrit sur le tramadol), un lien caché vers le casino de la ville, huit articles ou plus publiés en une semaine au
+cours des trois derniers mois.
+Un doute n'est pas retenu quand le visiteur n'a pas reçu le site lui-même (page dessinée par un script, refus d'un
+pare-feu) : la page servie à Google peut alors être celle de l'entreprise. Le modèle de langage du cœur dit si ce
+qui a été trouvé n'a rien à voir avec l'entreprise (`services/hack_judge.py`, 300 questions au plus par lancement du
 processus) ; sans réponse, le doute est gardé avec la lecture et n'est jamais dit au propriétaire. Chaque signe a sa preuve : la recherche « site:domaine » dans Google, Ctrl + F, l'adresse
 de l'article, le fichier `robots.txt`, et une photo de ce qui est caché ou de ce que Google reçoit.
+
+Un piratage ne quitte pas une fiche sur une seule lecture : quand la relecture d'un site trouvé piraté ne le montre
+plus, le site est relu une seconde fois dans la foulée (un fichier que le serveur refuse une fois ne suffit pas).
+La seconde lecture ne remplace la première que si elle en dit au moins autant : un site qui ne répond plus à ce
+moment-là, ou un doute qu'elle ne retrouve pas, ne font rien perdre. Le piratage ne sort pas non plus de la fiche
+tant que la relecture garde un doute que le juge n'a pas tranché.
+
+Avant un premier mail, un site contrôlé il y a plus de 12 heures est relu. Le mail ne part pas quand la relecture
+ne tranche rien (site muet, réglages du domaine sans réponse, piratage resté un doute) : la fiche reste alors comme
+elle était. Il ne part pas non plus quand la fiche a perdu un point à corriger ou à surveiller, ou change de
+version.
+
+Dès qu'un contrôle (cette relecture, la veille, « Recontrôler le site ») fait qu'une fiche n'annonce plus un point
+qu'elle annonçait, parce que le site a changé ou parce qu'il n'a pas pu être lu, le mail gardé pour le site est
+oublié et un mail écrit avant est refusé d'où qu'il vienne (écran resté ouvert, mail programmé, notification). Un
+mail réécrit depuis part : pour une notification, le cœur donne l'heure d'écriture de son mail.
 
 Ce qui est montré ouvertement dit autre chose : l'adresse renvoie vers un site de jeux sur un autre domaine, le titre
 de la page vend des jeux ou est écrit dans un autre alphabet, un lien de casino est laissé visible, ou la page
@@ -139,7 +158,8 @@ noms et des domaines inventés ; aucun fichier de résultats réels n'est commit
 
 Un site prend l'adresse que sa page d'accueil montre. Quand elle n'en montre pas, une même recherche
 (`SiteEmailFinder`) sert le site gardé par une recherche et « Chercher son email » d'une fiche : elle relit la page
-d'accueil, puis les pages de contact et de mentions légales qu'elle nomme (par leur adresse ou par les mots du lien),
+d'accueil, puis les pages qu'elle nomme par leur adresse ou par les mots du lien (deux pages de contact, deux pages
+de mentions légales, puis deux pages parmi la politique de confidentialité et les conditions générales),
 puis les adresses que ces pages ont d'habitude (`/contact`, `/mentions-legales`…). Des pages publiques seulement, lues
 l'une après l'autre, une minute au plus par site.
 
@@ -149,8 +169,10 @@ codés, protection de Cloudflare, script qui l'écrit à l'affichage, données s
 Elle n'est gardée que si elle est celle de l'entreprise : sur le nom de domaine du site, sur un domaine du même nom
 (« atelier-morel.fr » pour « atelier-morel.com », tirets et ordre des mots à part), sur une messagerie publique
 (gmail, orange…), ou sur un domaine dont la page d'accueil renvoie vers le site. L'adresse de l'agence, de
-l'hébergeur ou d'un siège n'est jamais prise. Quand le site est désormais servi sous un autre nom (réseau,
-plateforme, nom de domaine repris), seule une adresse au nom du site est gardée.
+l'hébergeur ou d'un siège n'est jamais prise, ni la boîte d'un délégué à la protection des données (« dpo@… »), ni
+un exemple laissé dans un formulaire (« info@gmail.com »), ni une adresse dont le domaine n'a pas de serveur de
+mail. Quand le site est désormais servi sous un autre nom (réseau, plateforme, nom de domaine repris), seule une
+adresse au nom du site est gardée.
 
 ## Contenu
 

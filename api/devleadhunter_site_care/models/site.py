@@ -46,6 +46,8 @@ class SiteCareSite(Base):
         page_last_opened_at: When a visitor last opened that page.
         page_open_count: How many times it was opened.
         email_draft: The first email the AI wrote for the site, as the owner left it, kept until it leaves.
+        told_point_lost_at: When a check last took off the sheet a point it told, None when none did: an email
+            written before then may tell what the site no longer shows.
         written_at: When the first message left.
         first_message_page: The page prepared for its owner as it stood when the first message left: the link of
             that message keeps showing it, whatever a later check finds. It is read again as a public page each
@@ -92,6 +94,7 @@ class SiteCareSite(Base):
     page_open_count: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
 
     email_draft: Mapped[dict[str, Any] | None] = mapped_column(JSON, nullable=True)
+    told_point_lost_at: Mapped[datetime | None] = mapped_column(nullable=True)
     written_at: Mapped[datetime | None] = mapped_column(nullable=True)
     first_message_page: Mapped[dict[str, Any] | None] = mapped_column(JSON, nullable=True)
     last_email_log_id: Mapped[int | None] = mapped_column(Integer, nullable=True)

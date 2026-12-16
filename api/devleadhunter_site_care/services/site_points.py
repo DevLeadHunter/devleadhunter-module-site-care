@@ -9,7 +9,7 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass, field
 from datetime import date, datetime
-from typing import Any
+from typing import Any, ClassVar
 
 from devleadhunter_site_care.catalog import (
     CERTIFICATE_COMING_UP_DAYS,
@@ -184,6 +184,49 @@ class SitePoint:
 class StoredHackPoint:
     """Reads the hack point a site's last check stored."""
 
+    @classmethod
+    def is_told(cls, stored_points: list[dict[str, Any]] | None) -> bool:
+        """
+        Whether a site's last check found it hacked.
+
+        Args:
+            stored_points: The points of the site's last check, as stored.
+
+        Returns:
+            True when its hack point is to fix.
+        """
+        return cls._told_point(stored_points) is not None
+
+    @classmethod
+    def left_in_doubt_by(cls, stored_points: list[dict[str, Any]] | None, reading: SiteReading) -> SitePoint | None:
+        """
+        The hack a site's last check found, when a reading neither shows it nor rules it out.
+
+        Args:
+            stored_points: The points of the site's last check, as stored.
+            reading: A reading of the site.
+
+        Returns:
+            The stored hack point when all the reading holds of a hack is a sign its judge left unanswered, None
+            when the site was not found hacked, still shows it, or shows no sign any more.
+        """
+        if reading.shows_a_hack or not reading.hack_signs:
+            return None
+        told_point: dict[str, Any] | None = cls._told_point(stored_points)
+        return SitePoint.from_json(told_point) if told_point is not None else None
+
+    @staticmethod
+    def _told_point(stored_points: list[dict[str, Any]] | None) -> dict[str, Any] | None:
+        """The stored hack point when it is to fix, None otherwise."""
+        return next(
+            (
+                point
+                for point in stored_points or []
+                if point.get("key") == PointKey.HACKED.value and point.get("state") == PointState.FIX.value
+            ),
+            None,
+        )
+
     @staticmethod
     def sign_sentence_of(stored_points: list[dict[str, Any]] | None) -> str | None:
         """
@@ -206,6 +249,67 @@ class StoredHackPoint:
             ),
             None,
         )
+
+
+class ToldPoints:
+    """
+    Compares what two checks of a site let a message tell: each point to fix or to watch, with the software, the
+    date or the year its sentence names.
+
+    A hack names none of them: it stays told whichever sign shows it.
+    """
+
+    _DATA_NAMED_IN_A_MESSAGE: ClassVar[tuple[str, ...]] = ("variant", "end_date", "year")
+    _POINTS_READ_IN_THE_DOMAIN_SETTINGS: ClassVar[tuple[PointKey, ...]] = (PointKey.SPF, PointKey.DMARC)
+
+    @classmethod
+    def lost_between(cls, earlier_points: list[SitePoint], later_points: list[SitePoint]) -> set[PointKey]:
+        """
+        The points the later check no longer tells as the earlier one did.
+
+        Args:
+            earlier_points: The points of the earlier check.
+            later_points: The points of the later check.
+
+        Returns:
+            Their keys, a point the later check could not read included: its sheet no longer tells it either.
+        """
+        told_later: dict[PointKey, tuple[str, ...]] = cls._told(later_points)
+        return {key for key, told in cls._told(earlier_points).items() if told_later.get(key) != told}
+
+    @classmethod
+    def left_unread_between(cls, earlier_points: list[SitePoint], later_points: list[SitePoint]) -> set[PointKey]:
+        """
+        The points the earlier check told and the later one could not read: the domain settings did not answer.
+
+        A version the page stopped showing is not one of them: the sheet no longer tells it.
+
+        Args:
+            earlier_points: The points of the earlier check.
+            later_points: The points of the later check.
+
+        Returns:
+            Their keys.
+        """
+        unread: set[PointKey] = {
+            point.key
+            for point in later_points
+            if point.state == PointState.UNKNOWN and point.key in cls._POINTS_READ_IN_THE_DOMAIN_SETTINGS
+        }
+        return unread & cls._told(earlier_points).keys()
+
+    @classmethod
+    def _told(cls, points: list[SitePoint]) -> dict[PointKey, tuple[str, ...]]:
+        """What a message may tell of each point to fix or to watch."""
+        return {
+            point.key: (
+                point.state.value,
+                point.tech,
+                *(str(point.data.get(name, "")) for name in cls._DATA_NAMED_IN_A_MESSAGE),
+            )
+            for point in points
+            if point.state in (PointState.FIX, PointState.WATCH)
+        }
 
 
 class SitePointReader:

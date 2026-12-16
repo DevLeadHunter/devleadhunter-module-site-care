@@ -6,6 +6,7 @@ import re
 import secrets
 import unicodedata
 from dataclasses import dataclass, field
+from typing import Any
 
 from sqlalchemy import ColumnElement, and_, func, select
 from sqlalchemy.orm import Session
@@ -27,7 +28,7 @@ from devleadhunter_site_care.models.watch_event import SiteCareWatchEvent
 from devleadhunter_site_care.services.owner_settings_service import OwnerSettings
 from devleadhunter_site_care.services.site_email_finder import BusinessEmail, SiteEmailFinder
 from devleadhunter_site_care.services.site_hack_signs import HackSignReader
-from devleadhunter_site_care.services.site_points import SitePoint, SitePointReader
+from devleadhunter_site_care.services.site_points import SitePoint, SitePointReader, StoredHackPoint, ToldPoints
 from devleadhunter_site_care.services.site_reader import HomePageFacts, SiteReader, SiteReading
 from devleadhunter_site_care.services.site_summary import SiteSummarizer, SiteSummary, WritingRules
 from devleadhunter_site_care.services.wordpress_releases import wordpress_releases
@@ -245,7 +246,12 @@ class SiteService:
         )
 
     async def check_of(
-        self, reading: SiteReading, settings: OwnerSettings, *, google_listing_phone: str | None
+        self,
+        reading: SiteReading,
+        settings: OwnerSettings,
+        *,
+        google_listing_phone: str | None,
+        last_points: list[dict[str, Any]] | None = None,
     ) -> SiteCheck:
         """
         What a reading says of a site, without storing anything.
@@ -254,6 +260,8 @@ class SiteService:
             reading: What was just read.
             settings: The owner's settings.
             google_listing_phone: The number of the business's Google listing, None when it has none.
+            last_points: The points of the site's last check, as stored, None for a site never checked: the hack
+                they tell stays told while the reading leaves it in doubt.
 
         Returns:
             The twelve points and their summary.
@@ -263,6 +271,9 @@ class SiteService:
             wordpress_branch=await wordpress_releases.current_branch(),
             listing_phone=google_listing_phone,
         ).points_of(reading)
+        hack_left_in_doubt: SitePoint | None = StoredHackPoint.left_in_doubt_by(last_points, reading)
+        if hack_left_in_doubt is not None:
+            points = [hack_left_in_doubt if point.key == PointKey.HACKED else point for point in points]
         return SiteCheck(
             points=points,
             summary=SiteSummarizer.summarize(
@@ -290,7 +301,10 @@ class SiteService:
             The check, summed up.
         """
         check: SiteCheck = await self.check_of(
-            reading, settings, google_listing_phone=self.google_listing_phone_of(site.phone, site.candidate_id)
+            reading,
+            settings,
+            google_listing_phone=self.google_listing_phone_of(site.phone, site.candidate_id),
+            last_points=site.points,
         )
         self.apply_check(db, site, reading, check)
         return check.summary
@@ -299,12 +313,19 @@ class SiteService:
         """
         Store a check on a site, and note what changed since the previous one (the caller commits).
 
+        The email kept for the site is forgotten when its sheet no longer tells a point it told, whether the site
+        changed or could not be read: it was written from that sheet.
+
         Args:
             db: Active database session.
             site: The site, new or already stored.
             reading: What was read.
             check: What the reading says.
         """
+        previous_points: list[SitePoint] = [SitePoint.from_json(point) for point in site.points or []]
+        if ToldPoints.lost_between(previous_points, check.points):
+            site.email_draft = None
+            site.told_point_lost_at = reading.read_at
         previous_states: dict[str, str] = {point["key"]: point["state"] for point in site.points or []}
         was_reached_before: bool = bool(site.points) and site.status != SiteStatus.UNREACHABLE.value
         is_first_check: bool = not site.points
@@ -314,7 +335,8 @@ class SiteService:
         site.checked_at = reading.read_at
         self._store_summary(site, check.summary)
         has_taken_an_address: bool = self.store_found_email(
-            site, BusinessEmail.among(reading.emails, site.host, reading.host_on_another_domain)
+            site,
+            BusinessEmail.among(reading.emails_that_can_be_written_to, site.host, reading.host_on_another_domain),
         )
         was_found_hacked: bool = self._note_changes(
             db,
@@ -371,17 +393,35 @@ class SiteService:
             site: The site to check again.
             settings: The owner's settings.
         """
+        await self.apply_reading(db, site, await self.read_again(db, site), settings)
+        db.commit()
+
+    async def read_again(self, db: Session, site: SiteCareSite) -> SiteReading:
+        """
+        Read a site again, without storing anything; a hack its last check found is looked for twice.
+
+        The database connection is given back while the site is read: a slow site never holds one.
+
+        Args:
+            db: Active database session.
+            site: The site.
+
+        Returns:
+            What was just read.
+        """
         website: str = site.website
+        was_found_hacked: bool = StoredHackPoint.is_told(site.points)
         db.commit()
         async with SiteReader() as reader:
-            reading: SiteReading = await HackSignReader.read_site(reader, website)
+            reading: SiteReading = await HackSignReader.read_site_again(
+                reader, website, was_found_hacked=was_found_hacked
+            )
         db.refresh(site)
-        await self.apply_reading(db, site, reading, settings)
-        db.commit()
+        return reading
 
     async def find_email(self, db: Session, site: SiteCareSite) -> bool:
         """
-        Look for the business's email address on the site's home, contact and legal pages.
+        Look for the business's email address on the site's home, contact, legal and policy pages.
 
         The database connection is given back while the pages are read: a slow site never holds one.
 
@@ -393,9 +433,10 @@ class SiteService:
             True when an address was found and stored.
         """
         website: str = site.website
+        reading: SiteReading = SiteReading.from_json(site.reading)
         db.commit()
         async with SiteReader() as reader:
-            found_email: str | None = await SiteEmailFinder(reader).find(website)
+            found_email: str | None = await SiteEmailFinder(reader).find(website, reading)
         db.refresh(site)
         has_found_one: bool = self.store_found_email(site, found_email)
         if has_found_one:

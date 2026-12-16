@@ -6,7 +6,8 @@ it like to any prospect: « ne plus contacter », the lock between modules, the 
 without an answer can be followed up once.
 
 A first message that gives the link of the page prepared for a hacked site never leaves before the core holds the
-photograph that page shows as its proof.
+photograph that page shows as its proof. And no first message tells what an old check saw: the site is read again
+first, and the message stays when the site no longer shows all its sheet told.
 """
 
 from __future__ import annotations
@@ -56,8 +57,9 @@ from devleadhunter_site_care.services.owner_clock import OwnerClock
 from devleadhunter_site_care.services.owner_settings_service import OwnerSettings, owner_settings_service
 from devleadhunter_site_care.services.site_evidence import SiteEvidence
 from devleadhunter_site_care.services.site_message import OutgoingMessage, SiteMessageWriter, SiteSubject
-from devleadhunter_site_care.services.site_points import FrenchDates
-from devleadhunter_site_care.services.site_service import SiteCareError, site_service
+from devleadhunter_site_care.services.site_points import FrenchDates, SitePoint, StoredHackPoint, ToldPoints
+from devleadhunter_site_care.services.site_reader import SiteReading
+from devleadhunter_site_care.services.site_service import SiteCareError, SiteCheck, site_service
 
 logger = logging.getLogger(__name__)
 
@@ -89,6 +91,18 @@ class SendService:
     PLANNED_PROOF_PATIENCE: ClassVar[timedelta] = timedelta(minutes=2)
     MISSING_PROOF_REFUSAL: ClassVar[str] = (
         "La photo de la preuve n’a pas pu être prise. Relisez le site, puis réessayez."
+    )
+    CHECK_AGE_A_FIRST_MESSAGE_TRUSTS: ClassVar[timedelta] = timedelta(hours=12)
+    UNREAD_SITE_REFUSAL: ClassVar[str] = (
+        "Le site n’a pas pu être vérifié avant l’envoi. Rien n’est parti : réessayez dans un moment."
+    )
+    CHANGED_SITE_REFUSAL: ClassVar[str] = (
+        "Le site vient d’être relu : il ne montre plus tout ce que sa fiche annonçait. Rien n’est parti, le mail "
+        "est à réécrire."
+    )
+    OUTDATED_MESSAGE_REFUSAL: ClassVar[str] = (
+        "Depuis que ce mail est écrit, le site a été relu et sa fiche n’annonce plus la même chose. Rien n’est "
+        "parti, le mail est à réécrire."
     )
 
     @staticmethod
@@ -189,6 +203,8 @@ class SendService:
             return f"Un mail est programmé pour {scheduled_label}."
         if not site.email:
             return "Pas d’adresse e-mail pour ce prospect."
+        if SiteReading.from_json(site.reading).has_no_mail_server_for(site.email):
+            return f"{site.email} ne reçoit pas de courrier : son domaine n’a pas de serveur de mail."
         prospect: ProspectDB | None = db.get(ProspectDB, site.prospect_id) if site.prospect_id else None
         return self._prospect_refusal(prospect, site.email, naive_utc_now()) if prospect is not None else None
 
@@ -217,6 +233,55 @@ class SendService:
             )
         except Exception:
             logger.warning("[SiteCare] proof photograph of site %s not started", site.id, exc_info=True)
+
+    async def _require_recent_check(self, db: Session, site: SiteCareSite, settings: OwnerSettings) -> None:
+        """
+        Refuse a first message its sheet no longer backs: a site whose check is older than a first message trusts,
+        or left its hack in doubt, is read again first.
+
+        The database connection is given back while the site is read. A reading that settles nothing is not stored,
+        and the sheet stays as it was: the site did not answer, the hack it tells is a doubt the judge left
+        unanswered, or its domain settings did not answer for a point its sheet tells. A reading that doubts the
+        site's address reads none of its points either, but it is stored: the sheet changed.
+
+        Raises:
+            SiteCareError: The site could not be checked, it no longer shows all its sheet told, or the message
+                left from another screen meanwhile; the reason is in French.
+        """
+        is_check_recent: bool = naive_utc_now() - site.checked_at <= self.CHECK_AGE_A_FIRST_MESSAGE_TRUSTS
+        last_reading: SiteReading = SiteReading.from_json(site.reading)
+        if is_check_recent and StoredHackPoint.left_in_doubt_by(site.points, last_reading) is None:
+            return
+        told_points: list[SitePoint] = [SitePoint.from_json(point) for point in site.points or []]
+        reading: SiteReading = await site_service.read_again(db, site)
+        if not reading.was_read or StoredHackPoint.left_in_doubt_by(site.points, reading) is not None:
+            raise SiteCareError(self.UNREAD_SITE_REFUSAL)
+        check: SiteCheck = await site_service.check_of(
+            reading, settings, google_listing_phone=site_service.google_listing_phone_of(site.phone, site.candidate_id)
+        )
+        if reading.address_doubt is None and ToldPoints.left_unread_between(told_points, check.points):
+            raise SiteCareError(self.UNREAD_SITE_REFUSAL)
+        has_lost_a_told_point: bool = bool(ToldPoints.lost_between(told_points, check.points))
+        site_service.apply_check(db, site, reading, check)
+        db.commit()
+        if has_lost_a_told_point:
+            raise SiteCareError(self.CHANGED_SITE_REFUSAL)
+        refusal: str | None = self.first_message_refusal(db, site, settings)
+        if refusal is not None:
+            raise SiteCareError(refusal)
+
+    @staticmethod
+    def _has_forgotten_its_kept_email(site: SiteCareSite) -> bool:
+        """
+        Whether a check took a told point off the sheet and no email was kept for the site since: a text sent as
+        its kept email was then read on a screen opened before that check.
+        """
+        return site.told_point_lost_at is not None and site.email_draft is None
+
+    @staticmethod
+    def _has_lost_a_told_point_since(site: SiteCareSite, moment: datetime) -> bool:
+        """Whether a check took a told point off the sheet at that moment or later."""
+        return site.told_point_lost_at is not None and moment <= site.told_point_lost_at
 
     async def _require_proof(
         self, db: Session, site: SiteCareSite, settings: OwnerSettings, patience: timedelta
@@ -593,15 +658,20 @@ class SendService:
         if send_at is None:
             await self.send_first_message(db, site, settings, with_page_link=has_page_link, message=message)
         else:
+            if message is not None and self._has_forgotten_its_kept_email(site):
+                raise SiteCareError(self.OUTDATED_MESSAGE_REFUSAL)
             planned_message: OutgoingMessage | None = message or self.writer_for(site, settings).first_message(
                 with_page_link=has_page_link
             )
             if planned_message is None:
                 raise SiteCareError("Rien à écrire pour ce site.")
             self.schedule_first_message(db, site, settings, planned_message, send_at)
-            if subject is not None and body is not None and site.email_draft is not None:
-                site.email_draft = {**site.email_draft, "subject": subject.strip(), "body": body.strip()}
-                db.commit()
+            site.email_draft = {
+                **(site.email_draft or {"is_written_by_model": False}),
+                "subject": planned_message.subject,
+                "body": "\n\n".join(planned_message.paragraphs),
+            }
+            db.commit()
             await self.prepare_proof(db, site, settings)
 
     def schedule_first_message(
@@ -702,10 +772,14 @@ class SendService:
         *,
         with_page_link: bool,
         message: OutgoingMessage | None = None,
+        message_written_since: datetime | None = None,
         proof_patience: timedelta | None = None,
     ) -> None:
         """
         Send the first message about a site to its business; the email kept for the site is then forgotten.
+
+        A site whose check is older than a first message trusts is read again first, and a message written before a
+        check took a point off the sheet does not leave.
 
         Args:
             db: Active database session.
@@ -714,6 +788,9 @@ class SendService:
             with_page_link: Whether the message carries the link of the page prepared for the owner.
             message: The message to send as it is (written from a notification and read again), None for the module's
                 own wording.
+            message_written_since: A moment the message is known to be written after (when a notification's email
+                was written, else when the notification was raised), None when the message is the email kept for
+                the site.
             proof_patience: How long to wait for the photograph of the proof when the page lacks it, the time a
                 screen can wait when omitted.
 
@@ -723,6 +800,15 @@ class SendService:
         refusal: str | None = self.first_message_refusal(db, site, settings)
         if refusal is not None:
             raise SiteCareError(refusal)
+        if message is not None:
+            is_written_before_a_point_was_lost: bool = (
+                self._has_forgotten_its_kept_email(site)
+                if message_written_since is None
+                else self._has_lost_a_told_point_since(site, message_written_since)
+            )
+            if is_written_before_a_point_was_lost:
+                raise SiteCareError(self.OUTDATED_MESSAGE_REFUSAL)
+        await self._require_recent_check(db, site, settings)
         if message is None:
             message = self.writer_for(site, settings).first_message(with_page_link=with_page_link)
         if message is None or not message.paragraphs or not site.email:
