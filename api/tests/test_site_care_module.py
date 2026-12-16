@@ -651,6 +651,26 @@ class TestEmailsReadAgainInTheAssistant:
         assert "Tout est sur" in sender_configured[0]["html_body"]
         assert sent.json()["tab"] == "written"
 
+    def test_no_first_email_leaves_or_is_planned_for_a_mailbox_its_server_says_missing(
+        self,
+        client: TestClient,
+        auth_headers: dict[str, str],
+        db: Session,
+        site_to_write: dict[str, Any],
+        sender_configured: list[dict[str, Any]],
+        missing_mailboxes: set[str],
+    ) -> None:
+        site_path: str = f"{_SITES}/{site_to_write['id']}"
+        missing_mailboxes.add(site_to_write["email"])
+        send_at: str = (naive_utc_now() + timedelta(hours=9)).isoformat()
+
+        sent_now = client.post(f"{site_path}/send", json={}, headers=auth_headers)
+        planned = client.post(f"{site_path}/send", json={"send_at": send_at}, headers=auth_headers)
+
+        assert (sent_now.status_code, planned.status_code) == (409, 409)
+        assert sent_now.json()["detail"].startswith(f"La boîte {site_to_write['email']} n’existe pas")
+        assert sender_configured == [] and db.query(ScheduledEmail).count() == 0
+
     def test_a_planned_email_blocks_another_send_until_it_is_called_off(
         self,
         client: TestClient,

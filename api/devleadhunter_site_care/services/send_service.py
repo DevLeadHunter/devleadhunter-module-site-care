@@ -55,6 +55,7 @@ from devleadhunter_site_care import MODULE_KEY
 from devleadhunter_site_care.models.sent_message import SiteCareSentMessage
 from devleadhunter_site_care.models.site import SiteCareSite
 from devleadhunter_site_care.services.kept_proof_photo import KeptProofPhoto
+from devleadhunter_site_care.services.mailbox_check import mailbox_check
 from devleadhunter_site_care.services.owner_clock import OwnerClock
 from devleadhunter_site_care.services.owner_settings_service import OwnerSettings, owner_settings_service
 from devleadhunter_site_care.services.site_evidence import SiteEvidence
@@ -101,6 +102,10 @@ class SendService:
     CHANGED_SITE_REFUSAL: ClassVar[str] = (
         "Le site vient d’être relu : il ne montre plus tout ce que sa fiche annonçait. Rien n’est parti, le mail "
         "est à réécrire."
+    )
+    MISSING_MAILBOX_REFUSAL: ClassVar[str] = (
+        "La boîte {email} n’existe pas, d’après son serveur de mail : le message ne partirait nulle part. "
+        "Cherchez une autre adresse."
     )
     OUTDATED_MESSAGE_REFUSAL: ClassVar[str] = (
         "Depuis que ce mail est écrit, le site a été relu et sa fiche n’annonce plus la même chose. Rien n’est "
@@ -673,6 +678,11 @@ class SendService:
         Raises:
             SiteCareError: The message cannot leave, or not at that time; the reason is in French.
         """
+        recipient_email: str | None = site.email
+        if recipient_email:
+            db.commit()
+            if await mailbox_check.is_missing(recipient_email):
+                raise SiteCareError(self.MISSING_MAILBOX_REFUSAL.format(email=recipient_email))
         message: OutgoingMessage | None = None
         has_page_link: bool = with_page_link
         if subject is not None and body is not None:

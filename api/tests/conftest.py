@@ -45,6 +45,7 @@ from devleadhunter_site_care.services.email_away_from_site import (
     EmailAwayFromSite,
     EmailAwayFromSiteFinder,
 )
+from devleadhunter_site_care.services.mailbox_check import MailboxCheck
 from devleadhunter_site_care.services.open_map import (
     ListedBusiness,
     OpenMapAnswer,
@@ -275,3 +276,15 @@ def reading_of(host: str = "jardins-guillot.test", **facts: Any) -> SiteReading:
     }
     healthy.update(facts)
     return SiteReading(**healthy)
+
+
+@pytest.fixture(autouse=True)
+def missing_mailboxes(monkeypatch: pytest.MonkeyPatch) -> set[str]:
+    """The addresses whose mail server says the mailbox does not exist; no server is asked, and none by default."""
+    missing: set[str] = set()
+
+    async def is_missing(_self: MailboxCheck, email: str) -> bool:
+        return email in missing
+
+    monkeypatch.setattr(MailboxCheck, "is_missing", is_missing)
+    return missing
