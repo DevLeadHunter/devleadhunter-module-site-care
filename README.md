@@ -181,6 +181,10 @@ recherches du cœur (page Facebook de l'entreprise, recherche plus large jugée,
 annuaires). La fiche dit d'où vient l'adresse : « Trouvée sur sa page Facebook » ou « Trouvée par une recherche sur
 Internet ». Ces lectures passent par Bright Data ; sans sa clé, rien n'est cherché hors du site.
 
+Avant qu'un premier mail parte ou soit programmé, le serveur de mail de l'adresse est interrogé (`mailbox_check.py`,
+sans rien envoyer) : s'il répond que la boîte n'existe pas, le mail est refusé avec sa raison. Un serveur qui ne
+répond rien de sûr laisse partir le mail.
+
 ## Contenu
 
 | Dossier | Rôle |
