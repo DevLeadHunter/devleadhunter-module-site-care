@@ -30,7 +30,7 @@ class SiteCareSite(Base):
         host: The site's host without « www. », one per owner.
         phone: The number of its Google listing.
         email: The address a message goes to.
-        email_source: Where the address comes from: ``listing``, ``site`` or ``manual``.
+        email_source: Where the address comes from: ``listing``, ``site``, ``facebook``, ``search`` or ``manual``.
         status: Where the site stands after its check.
         lead_point: The point that leads its sheet.
         lead_rank: How pressing that point is, the most pressing first in the list (999 without one).

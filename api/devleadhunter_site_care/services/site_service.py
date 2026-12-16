@@ -25,6 +25,11 @@ from devleadhunter_site_care.catalog import (
 )
 from devleadhunter_site_care.models.site import SiteCareSite
 from devleadhunter_site_care.models.watch_event import SiteCareWatchEvent
+from devleadhunter_site_care.services.email_away_from_site import (
+    BusinessLookedFor,
+    EmailAwayFromSite,
+    EmailAwayFromSiteFinder,
+)
 from devleadhunter_site_care.services.owner_settings_service import OwnerSettings
 from devleadhunter_site_care.services.site_email_finder import BusinessEmail, SiteEmailFinder
 from devleadhunter_site_care.services.site_hack_signs import HackSignReader
@@ -421,7 +426,8 @@ class SiteService:
 
     async def find_email(self, db: Session, site: SiteCareSite) -> bool:
         """
-        Look for the business's email address on the site's home, contact, legal and policy pages.
+        Look for the business's email address on the site's home, contact, legal and policy pages, then away
+        from the site: its Facebook page and the core's contact searches.
 
         The database connection is given back while the pages are read: a slow site never holds one.
 
@@ -434,11 +440,19 @@ class SiteService:
         """
         website: str = site.website
         reading: SiteReading = SiteReading.from_json(site.reading)
+        business: BusinessLookedFor = BusinessLookedFor.of(site)
         db.commit()
+        found_away: EmailAwayFromSite | None = None
         async with SiteReader() as reader:
             found_email: str | None = await SiteEmailFinder(reader).find(website, reading)
+            if found_email is None:
+                home_page: tuple[str, str] | None = await reader.read_home_page_html(website)
+                found_away = await EmailAwayFromSiteFinder().find(business, home_page[0] if home_page else None)
         db.refresh(site)
         has_found_one: bool = self.store_found_email(site, found_email)
+        if found_away is not None and site.email is None:
+            site.email, site.email_source = found_away.email, found_away.source
+            has_found_one = True
         if has_found_one:
             site.found_at = naive_utc_now()
         db.commit()

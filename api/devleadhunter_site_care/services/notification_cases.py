@@ -70,6 +70,8 @@ class SiteNotificationCases:
     _EMAIL_SOURCE_LABELS: ClassVar[dict[str, str]] = {
         "listing": "trouvée dans la fiche de l’entreprise",
         "site": "trouvée sur son site",
+        "facebook": "trouvée sur sa page Facebook",
+        "search": "trouvée par une recherche sur Internet",
         "manual": "saisie à la main",
     }
 

@@ -40,6 +40,11 @@ from devleadhunter_site_care.services import search_service as search_service_mo
 from devleadhunter_site_care.services import send_service as send_service_module
 from devleadhunter_site_care.services import site_email_drafts as site_email_drafts_module
 from devleadhunter_site_care.services import watch_service as watch_service_module
+from devleadhunter_site_care.services.email_away_from_site import (
+    BusinessLookedFor,
+    EmailAwayFromSite,
+    EmailAwayFromSiteFinder,
+)
 from devleadhunter_site_care.services.open_map import (
     ListedBusiness,
     OpenMapAnswer,
@@ -207,6 +212,20 @@ def sender_configured(monkeypatch: pytest.MonkeyPatch, resend_payloads: list[dic
     )
     monkeypatch.setattr(send_service_module, "inbox_copy_address", lambda _identity: None)
     return resend_payloads
+
+
+@pytest.fixture(autouse=True)
+def emails_found_away_from_sites(monkeypatch: pytest.MonkeyPatch) -> dict[str, EmailAwayFromSite]:
+    """The address found away from a site for its business, by host; nothing outside is asked, and none by default."""
+    found_by_host: dict[str, EmailAwayFromSite] = {}
+
+    async def find(
+        _self: EmailAwayFromSiteFinder, business: BusinessLookedFor, _home_html: str | None
+    ) -> EmailAwayFromSite | None:
+        return found_by_host.get(SiteAddress.bare_host(business.host))
+
+    monkeypatch.setattr(EmailAwayFromSiteFinder, "find", find)
+    return found_by_host
 
 
 @pytest.fixture

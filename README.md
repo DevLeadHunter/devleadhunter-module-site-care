@@ -175,6 +175,12 @@ un exemple laissé dans un formulaire (« info@gmail.com »), ni une adresse don
 mail. Quand le site est désormais servi sous un autre nom (réseau, plateforme, nom de domaine repris), seule une
 adresse au nom du site est gardée.
 
+Quand le site ne donne aucune adresse, « Chercher son email » regarde ailleurs (`EmailAwayFromSiteFinder`) : la page
+Facebook que le site lie, si elle porte le nom du site ou de l'entreprise (jamais celle de l'agence), puis les
+recherches du cœur (page Facebook de l'entreprise, recherche plus large jugée, numéro de téléphone dans les
+annuaires). La fiche dit d'où vient l'adresse : « Trouvée sur sa page Facebook » ou « Trouvée par une recherche sur
+Internet ». Ces lectures passent par Bright Data ; sans sa clé, rien n'est cherché hors du site.
+
 ## Contenu
 
 | Dossier | Rôle |

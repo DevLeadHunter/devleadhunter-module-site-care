@@ -83,6 +83,8 @@ _UNREADABLE_TEXT: str = "Le site n’a pas pu être lu automatiquement. Il faut 
 _EMAIL_SOURCE_LABELS: dict[str, str] = {
     "listing": "Trouvée dans la fiche de l’entreprise",
     "site": "Trouvée sur son site",
+    "facebook": "Trouvée sur sa page Facebook",
+    "search": "Trouvée par une recherche sur Internet",
     "manual": "Saisie à la main",
 }
 _NAMES_KEEPING_THEIR_CAPITAL: frozenset[str] = frozenset(

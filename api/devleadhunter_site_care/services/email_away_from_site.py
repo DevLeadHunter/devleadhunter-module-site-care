@@ -1,0 +1,229 @@
+"""
+Finds the email address of a business away from its site, when its own pages give none.
+
+The Facebook page the site links to comes first: a business writes its address there. Then the searches the core
+runs for a prospect: the business's Facebook page, a wider search whose addresses a judge gives to the business or
+not, its phone number in directories. An address whose domain receives no mail is left out.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import logging
+import re
+from dataclasses import dataclass
+from typing import ClassVar
+
+from enums.website_status import WebsiteStatus
+from scrappers.brightdata_client import BrightDataClient
+from scrappers.facebook_page_urls import FacebookPageUrl
+from services.decision_maker.normalize import fold
+from services.prospect_search.candidate_facts import CandidateFacts
+from services.prospect_search.contact_finder import ContactFinder, EmailDomainCheck
+from services.prospect_search.search_judge import search_judge
+from services.prospect_search.trade_catalog import TradeCatalog
+
+from devleadhunter_site_care.models.site import SiteCareSite
+from devleadhunter_site_care.services.site_email_finder import BusinessEmail
+from devleadhunter_site_care.services.site_reader import HomePageFacts, SiteAddress
+
+logger = logging.getLogger(__name__)
+
+
+@dataclass(frozen=True)
+class BusinessLookedFor:
+    """
+    What is known of the business whose address is looked for, read from its site before the search starts.
+
+    Attributes:
+        name: The business's name.
+        trade: Its trade, as the site holds it.
+        city: Its town, None when unknown.
+        country: Its country code.
+        phone: Its phone number, None when unknown.
+        website: The address of its site.
+        host: The host of its site.
+    """
+
+    name: str
+    trade: str
+    city: str | None
+    country: str
+    phone: str | None
+    website: str
+    host: str
+
+    @classmethod
+    def of(cls, site: SiteCareSite) -> BusinessLookedFor:
+        """The business of a site."""
+        return cls(
+            name=site.business_name,
+            trade=site.trade,
+            city=site.city,
+            country=site.country,
+            phone=site.phone,
+            website=site.website,
+            host=site.host,
+        )
+
+
+@dataclass(frozen=True)
+class EmailAwayFromSite:
+    """
+    An address found away from the business's site.
+
+    Attributes:
+        email: The address.
+        source: Where it was read: ``facebook`` or ``search``.
+    """
+
+    email: str
+    source: str
+
+
+class FacebookPageEmails:
+    """Reads the address a business gives on its Facebook page."""
+
+    _LINK: ClassVar[re.Pattern[str]] = re.compile(r"""href\s*=\s*["']([^"']*facebook\.com/[^"']*)["']""", re.IGNORECASE)
+    _ESCAPED_AT_SIGN: ClassVar[str] = "\\u0040"
+    _NOT_A_LETTER: ClassVar[re.Pattern[str]] = re.compile(r"[^a-z]")
+    _FACEBOOK_DOMAINS: ClassVar[tuple[str, ...]] = ("facebook.com", "fb.com", "meta.com")
+
+    @classmethod
+    def page_linked_by(cls, home_html: str, site_host: str, business_name: str) -> str | None:
+        """
+        The business's own Facebook page among those its home page links to.
+
+        Args:
+            home_html: The home page's HTML.
+            site_host: The host of the business's site.
+            business_name: The business's name.
+
+        Returns:
+            The address of the first page named like the site or the business; None when there is none (a share
+            button is not a page, and the agency that built the site links to its own).
+        """
+        site_name: str = cls._letters_of(SiteAddress.mail_domain_of(site_host).rsplit(".", 1)[0])
+        own_names: list[str] = [name for name in (site_name, cls._letters_of(business_name)) if len(name) >= 4]
+        for link in cls._LINK.findall(home_html):
+            page: str | None = FacebookPageUrl.canonical(link)
+            if page is None:
+                continue
+            page_name: str = cls._letters_of(page.removeprefix("https://www.facebook.com/"))
+            if any(name in page_name or (len(page_name) >= 5 and page_name in name) for name in own_names):
+                return page
+        return None
+
+    @classmethod
+    def _letters_of(cls, name: str) -> str:
+        """A name reduced to its unaccented lower-case letters, to compare it however it is written."""
+        return cls._NOT_A_LETTER.sub("", fold(name))
+
+    @classmethod
+    def of(cls, page_html: str, site_host: str) -> str | None:
+        """
+        The business's address among those a Facebook page holds.
+
+        Args:
+            page_html: The HTML of the page, or of its « À propos » tab.
+            site_host: The host of the business's site.
+
+        Returns:
+            The only address the page gives, or the one on the site's domain when it gives several; None otherwise.
+        """
+        emails: list[str] = [
+            email
+            for email in HomePageFacts.emails_in(page_html.replace(cls._ESCAPED_AT_SIGN, "@"))
+            if not email.endswith(cls._FACEBOOK_DOMAINS)
+        ]
+        if len(emails) == 1:
+            return emails[0]
+        return BusinessEmail.on_domain(emails, SiteAddress.mail_domain_of(site_host))
+
+
+class EmailAwayFromSiteFinder:
+    """Looks for a business's address on its Facebook page, then by the core's contact searches."""
+
+    _SECONDS_PER_SITE: ClassVar[float] = 240.0
+    _READINGS_OF_A_PAGE: ClassVar[int] = 2
+    _ABOUT_TAB: ClassVar[str] = "/about"
+
+    def __init__(self, client: BrightDataClient | None = None) -> None:
+        """
+        Args:
+            client: The client pages and searches go through; the core's own by default.
+        """
+        self._client: BrightDataClient = client or BrightDataClient()
+        self._domain_check: EmailDomainCheck = EmailDomainCheck()
+
+    async def find(self, business: BusinessLookedFor, home_html: str | None) -> EmailAwayFromSite | None:
+        """
+        Look for the address of a site's business away from the site; a search that fails never raises.
+
+        Args:
+            business: The business of the site without an address.
+            home_html: The site's home page, None when it could not be read.
+
+        Returns:
+            The address and where it was read, None when nothing sure was found or the search took too long.
+        """
+        if not self._client.is_configured:
+            return None
+        try:
+            async with asyncio.timeout(self._SECONDS_PER_SITE):
+                found: EmailAwayFromSite | None = await self._find(business, home_html)
+        except TimeoutError:
+            logger.info("[SiteCare] the email search away from %s took too long", business.host)
+            return None
+        except Exception as error:
+            logger.warning("[SiteCare] the email search away from %s failed: %s", business.host, error)
+            return None
+        if found is None or not await self._domain_check.receives_mail(found.email):
+            return None
+        return found
+
+    async def _find(self, business: BusinessLookedFor, home_html: str | None) -> EmailAwayFromSite | None:
+        """The address of the Facebook page the site links to, else what the core's searches give."""
+        linked_page: str | None = (
+            FacebookPageEmails.page_linked_by(home_html, business.host, business.name) if home_html else None
+        )
+        if linked_page is not None:
+            on_linked_page: str | None = await self._email_of_facebook_page(linked_page, business.host)
+            if on_linked_page is not None:
+                return EmailAwayFromSite(email=on_linked_page, source="facebook")
+        facts: CandidateFacts = CandidateFacts(
+            name=business.name,
+            trade_key=business.trade,
+            country=business.country,
+            origin="site-care",
+            city=business.city,
+            phone=business.phone,
+            website=business.website,
+            website_status=WebsiteStatus.LIVE.value,
+        )
+        await ContactFinder(self._client, search_judge).find(facts, TradeCatalog.resolve(business.trade))
+        if facts.email is not None:
+            return EmailAwayFromSite(email=facts.email, source="search")
+        if facts.facebook_url is None or facts.facebook_url == linked_page:
+            return None
+        on_found_page: str | None = await self._email_of_facebook_page(facts.facebook_url, business.host)
+        return EmailAwayFromSite(email=on_found_page, source="facebook") if on_found_page is not None else None
+
+    async def _email_of_facebook_page(self, page_url: str, site_host: str) -> str | None:
+        """
+        The address of a Facebook page, read on the page and on its « À propos » tab at once.
+
+        Facebook often answers a reading with a sign-in wall: the two are read again once before giving up.
+        """
+        for _ in range(self._READINGS_OF_A_PAGE):
+            pages: list[str | BaseException] = await asyncio.gather(
+                self._client.fetch(page_url),
+                self._client.fetch(f"{page_url.rstrip('/')}{self._ABOUT_TAB}"),
+                return_exceptions=True,
+            )
+            for page_html in pages:
+                if isinstance(page_html, str):
+                    email: str | None = FacebookPageEmails.of(page_html, site_host)
+                    if email is not None:
+                        return email
+        return None

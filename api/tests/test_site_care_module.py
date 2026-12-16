@@ -45,6 +45,7 @@ from devleadhunter_site_care.models.watch_event import SiteCareWatchEvent
 from devleadhunter_site_care.module import SiteCareModule
 from devleadhunter_site_care.services import owner_settings_service as owner_settings_service_module
 from devleadhunter_site_care.services.assistant_service import AssistantService
+from devleadhunter_site_care.services.email_away_from_site import EmailAwayFromSite
 from devleadhunter_site_care.services.search_service import search_service
 from devleadhunter_site_care.services.send_service import SendService
 from devleadhunter_site_care.services.site_reader import HackSign, HiddenGamblingLink, SiteReader, SiteReading
@@ -426,6 +427,25 @@ class TestSheet:
         assert (nothing_found["tab"], nothing_found["email"]) == ("no_email", None)
         assert (found["tab"], found["email"]) == ("to_write", "contact@jardinsguillot.test")
         assert kept["email"] == "contact@jardinsguillot.test"
+
+    def test_an_address_the_site_does_not_give_is_looked_for_on_its_facebook_page(
+        self,
+        client: TestClient,
+        auth_headers: dict[str, str],
+        site_to_write: dict[str, Any],
+        emails_found_on_sites: dict[str, str],
+        emails_found_away_from_sites: dict[str, EmailAwayFromSite],
+    ) -> None:
+        url = f"{_SITES}/{site_to_write['id']}"
+        client.patch(url, json={"email": ""}, headers=auth_headers)
+        emails_found_away_from_sites["jardins-guillot.test"] = EmailAwayFromSite(
+            email="jardins.guillot@courriel-ouest.test", source="facebook"
+        )
+
+        found = client.post(f"{url}/find-email", headers=auth_headers).json()
+
+        assert (found["tab"], found["email"]) == ("to_write", "jardins.guillot@courriel-ouest.test")
+        assert found["email_source_label"] == "Trouvée sur sa page Facebook"
 
     def test_an_address_of_the_source_whose_domain_has_no_mail_server_gives_way_to_the_one_found_on_the_pages(
         self,
