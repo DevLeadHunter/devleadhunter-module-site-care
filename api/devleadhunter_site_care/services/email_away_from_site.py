@@ -106,23 +106,36 @@ class FacebookPageEmails:
             The address of the first page named like the site or the business; None when there is none (a share
             button is not a page, and the agency that built the site links to its own).
         """
+        for link in cls._LINK.findall(home_html):
+            page: str | None = FacebookPageUrl.canonical(link)
+            if page is not None and cls.is_page_of(link, site_host, business_name):
+                return page
+        return None
+
+    @classmethod
+    def is_page_of(cls, page_link: str, site_host: str, business_name: str) -> bool:
+        """
+        Whether a Facebook page is named like a site or its business: a namesake's page gives a stranger's address.
+
+        Args:
+            page_link: The address of the page, as it was written.
+            site_host: The host of the business's site.
+            business_name: The business's name.
+
+        Returns:
+            True when the page's address carries the site's name or the business's, names too short to tell left out.
+        """
         own_domain: str = SiteAddress.mail_domain_of(site_host)
         is_on_own_domain: bool = site_host.removeprefix("www.") == own_domain
         site_name: str = cls._letters_of(own_domain.rsplit(".", 1)[0]) if is_on_own_domain else ""
         own_names: list[str] = [
             name for name in (site_name, cls._letters_of(business_name)) if len(name) >= cls._SHORTEST_NAME_COMPARED
         ]
-        for link in cls._LINK.findall(home_html):
-            page: str | None = FacebookPageUrl.canonical(link)
-            if page is None:
-                continue
-            page_name: str = cls._letters_of(link.lower().split("facebook.com/", 1)[1])
-            if any(
-                name in page_name or (len(page_name) >= cls._SHORTEST_NAME_COMPARED and page_name in name)
-                for name in own_names
-            ):
-                return page
-        return None
+        page_name: str = cls._letters_of(page_link.lower().split("facebook.com/", 1)[-1])
+        return any(
+            name in page_name or (len(page_name) >= cls._SHORTEST_NAME_COMPARED and page_name in name)
+            for name in own_names
+        )
 
     @classmethod
     def _letters_of(cls, name: str) -> str:
@@ -220,6 +233,8 @@ class EmailAwayFromSiteFinder:
         if facts.email is not None and facts.email_proof_level != EmailProofLevel.GUESSED.value:
             return EmailAwayFromSite(email=facts.email, source="search")
         if facts.facebook_url is None or facts.facebook_url == linked_page:
+            return None
+        if not FacebookPageEmails.is_page_of(facts.facebook_url, business.host, business.name):
             return None
         on_found_page: str | None = await self._email_of_facebook_page(facts.facebook_url, business.host)
         return EmailAwayFromSite(email=on_found_page, source="facebook") if on_found_page is not None else None
