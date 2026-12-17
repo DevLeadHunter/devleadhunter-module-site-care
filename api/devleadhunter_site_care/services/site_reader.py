@@ -28,6 +28,7 @@ import dns.resolver
 import httpx
 
 from core.clock import naive_utc_now
+from scrappers.email_candidate_scoring import GENERIC_EMAIL_PROVIDERS
 from services.prospect_search.trade_catalog import TradeCatalog, TradeProfile
 from services.public_url_guard import PublicOnlyAsyncTransport
 from services.text_normalizer import TextNormalizer
@@ -514,34 +515,8 @@ class HiddenBlock:
 class HomePageFacts:
     """Reads the facts of a home page out of its HTML."""
 
-    PUBLIC_MAILBOX_DOMAINS: ClassVar[frozenset[str]] = frozenset(
-        {
-            "gmail.com",
-            "orange.fr",
-            "wanadoo.fr",
-            "hotmail.fr",
-            "hotmail.com",
-            "outlook.fr",
-            "outlook.com",
-            "yahoo.fr",
-            "yahoo.com",
-            "free.fr",
-            "sfr.fr",
-            "laposte.net",
-            "live.fr",
-            "icloud.com",
-            "bbox.fr",
-            "neuf.fr",
-            "aol.com",
-            "gmx.fr",
-            "gmx.ch",
-            "bluewin.ch",
-            "numericable.fr",
-            "msn.com",
-            "me.com",
-            "skynet.be",
-            "videotron.ca",
-        }
+    PUBLIC_MAILBOX_DOMAINS: ClassVar[frozenset[str]] = GENERIC_EMAIL_PROVIDERS | frozenset(
+        {"aol.fr", "libertysurf.fr", "aliceadsl.fr", "club-internet.fr"}
     )
     # Technical marks only (a path, a script host, a generator): a page that merely talks about a tool is not built with it.
     CMS_MARKERS: ClassVar[tuple[tuple[str, tuple[str, ...]], ...]] = (

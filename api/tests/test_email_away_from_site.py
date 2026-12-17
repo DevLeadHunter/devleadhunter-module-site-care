@@ -135,21 +135,59 @@ def test_only_a_proven_address_of_a_business_open_to_offers_is_kept_from_a_searc
     monkeypatch: pytest.MonkeyPatch, proof_level: str, refuses_advertising: bool, is_kept: bool
 ) -> None:
     async def find(_self: ContactFinder, facts: CandidateFacts, _trade: object) -> None:
-        facts.email, facts.email_proof_level = "contact@courriel-ouest.test", proof_level
+        facts.email, facts.email_proof_level = "contact@jardins-guillot.test", proof_level
         facts.refuses_advertising = refuses_advertising
 
     monkeypatch.setattr(ContactFinder, "find", find)
 
     found: EmailAwayFromSite | None = asyncio.run(EmailAwayFromSiteFinder(_Pages({})).find(_business(), None))
 
-    assert (found == EmailAwayFromSite(email="contact@courriel-ouest.test", source="search")) is is_kept
+    assert (found == EmailAwayFromSite(email="contact@jardins-guillot.test", source="search")) is is_kept
+
+
+_CITED_ON_THE_WEB: dict[str, list[dict[str, str]]] = {
+    '"@jardins-guillot.test"': [
+        {
+            "link": "https://www.facebook.com/jardinsguillot/posts/2",
+            "title": "Jardins Guillot",
+            "description": "Pour un devis : accueil@jardins-guillot.test",
+        }
+    ]
+}
+
+
+@pytest.mark.parametrize(
+    ("email", "is_kept"),
+    [
+        pytest.param("contact@jardins-guillot.test", True, id="on the site's domain"),
+        pytest.param("m.guillot@guillot-paysages.test", True, id="on a domain that spells the business's name"),
+        pytest.param("jardins.guillot@courriel-ouest.test", True, id="whose mailbox spells the business's name"),
+        pytest.param("patron@telenet.be", True, id="on a public mailbox"),
+        pytest.param("service@createur-de-sites.test", False, id="of the agency that built the site"),
+        pytest.param("contact@agence-de-presse.test", False, id="of a press office"),
+        pytest.param("contact@jardins.test", False, id="on a domain that holds a word of the business's name only"),
+    ],
+)
+def test_an_address_a_search_finds_on_someone_else_s_domain_gives_way_to_the_next_search(
+    monkeypatch: pytest.MonkeyPatch, email: str, is_kept: bool
+) -> None:
+    async def find(_self: ContactFinder, facts: CandidateFacts, _trade: object) -> None:
+        facts.email, facts.email_proof_level = email, EmailProofLevel.PUBLISHED.value
+
+    monkeypatch.setattr(ContactFinder, "find", find)
+
+    found: EmailAwayFromSite | None = asyncio.run(
+        EmailAwayFromSiteFinder(_Pages({}, _CITED_ON_THE_WEB)).find(_business(), None)
+    )
+
+    assert found == EmailAwayFromSite(email=email if is_kept else "accueil@jardins-guillot.test", source="search")
 
 
 def test_an_address_the_mail_server_called_unknown_leaves_the_next_search_to_look(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     async def find(_self: ContactFinder, facts: CandidateFacts, _trade: object) -> None:
-        facts.email, facts.email_proof_level = "contact@courriel-ouest.test", EmailProofLevel.PUBLISHED.value
+        facts.email, facts.email_proof_level = "contact@jardins-guillot.test", EmailProofLevel.PUBLISHED.value
 
     monkeypatch.setattr(ContactFinder, "find", find)
     pages: _Pages = _Pages({f"{_FACEBOOK_PAGE}/about": "jardins.guillot\\u0040courriel-ouest.test"})
@@ -158,7 +196,7 @@ def test_an_address_the_mail_server_called_unknown_leaves_the_next_search_to_loo
         EmailAwayFromSiteFinder(pages).find(_business(), _HOME_PAGE, ["jardins.guillot@courriel-ouest.test"])
     )
 
-    assert found == EmailAwayFromSite(email="contact@courriel-ouest.test", source="search")
+    assert found == EmailAwayFromSite(email="contact@jardins-guillot.test", source="search")
 
 
 def test_the_page_of_a_namesake_found_by_a_search_is_not_read(monkeypatch: pytest.MonkeyPatch) -> None:

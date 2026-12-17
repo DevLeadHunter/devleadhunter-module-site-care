@@ -3,7 +3,8 @@ Finds the email address of a business away from its site, when its own pages giv
 
 The Facebook page the site links to comes first: a business writes its address there. Then the searches the core
 runs for a prospect: the business's Facebook page, a wider search whose addresses a judge gives to the business or
-not, its phone number in directories. An address whose domain receives no mail is left out.
+not, its phone number in directories. An address whose domain receives no mail is left out, and so is an address a
+search finds on someone else's domain: the agency that built the site, or its press office, is cited next to its name.
 """
 
 from __future__ import annotations
@@ -23,6 +24,7 @@ from services.decision_maker.normalize import fold
 from services.prospect_search.candidate_facts import CandidateFacts
 from services.prospect_search.candidate_verifier import CandidateVerifier
 from services.prospect_search.contact_finder import ContactFinder, EmailDomainCheck
+from services.prospect_search.name_in_address import NameInAddress
 from services.prospect_search.search_judge import SearchResultLine, search_judge
 from services.prospect_search.trade_catalog import TradeCatalog
 
@@ -279,6 +281,7 @@ class EmailAwayFromSiteFinder:
             facts.email is not None
             and facts.email_proof_level != EmailProofLevel.GUESSED.value
             and facts.email not in refused_emails
+            and not self._belongs_to_a_third_party(facts.email, business, facts)
         ):
             return EmailAwayFromSite(email=facts.email, source="search")
         found_page: str | None = facts.facebook_url
@@ -294,6 +297,18 @@ class EmailAwayFromSiteFinder:
         if cited is None or cited in refused_emails:
             return None
         return EmailAwayFromSite(email=cited, source="search")
+
+    @staticmethod
+    def _belongs_to_a_third_party(email: str, business: BusinessLookedFor, facts: CandidateFacts) -> bool:
+        """
+        Whether an address is neither on the site's domain, nor on a public mailbox, nor named after the business:
+        the agency that built the site and its press office sign their own pages next to its name.
+        """
+        return (
+            bool(BusinessEmail.unexplained_domains([email], business.host))
+            and not NameInAddress.domain_names_business(email.rpartition("@")[2], facts)
+            and not NameInAddress.email_names_business(email, facts)
+        )
 
     async def _email_cited_on_the_web(self, business: BusinessLookedFor) -> str | None:
         """The address of the site's domain that the pages Google finds for it cite, None when none does."""
