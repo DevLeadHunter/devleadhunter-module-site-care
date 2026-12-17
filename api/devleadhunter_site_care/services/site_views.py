@@ -378,7 +378,7 @@ class SiteViews:
         opened_at: datetime | None = contacted.link_opened_at
         if opened_at is not None:
             steps.append(TimelineStep(label="Lien ouvert", when_label=self._when(opened_at, now), state="done"))
-        else:
+        elif contacted.replied_at is None:
             steps.append(TimelineStep(label="Pas encore ouvert", state="waiting"))
         follow_up_log: EmailLog | None = contacted.follow_up_log
         if follow_up_log is not None:

@@ -488,6 +488,27 @@ class TestSheetAndFollowUp:
         contacted = client.get(f"{_API}/contacted", headers=auth_headers).json()["groups"][0]
         assert contacted["rows"][0]["fact"].endswith(" · relancé")
 
+    def test_a_site_that_answered_without_opening_its_link_waits_for_nothing_more(
+        self,
+        client: TestClient,
+        auth_headers: dict[str, str],
+        db: Session,
+        three_sites: dict[str, SiteCareSite],
+        sender_configured: list[dict[str, Any]],
+    ) -> None:
+        site_path: str = f"{_SITES}/{three_sites['sunday'].id}"
+        client.post(f"{site_path}/send", json={}, headers=auth_headers)
+        db.refresh(three_sites["sunday"])
+        db.get(EmailLog, three_sites["sunday"].last_email_log_id).replied_at = naive_utc_now()
+        db.commit()
+
+        answered = client.get(site_path, headers=auth_headers).json()
+
+        assert [(step["label"], step["state"]) for step in answered["timeline"]] == [
+            ("Mail envoyé", "done"),
+            ("A répondu", "done"),
+        ]
+
     def test_a_planned_follow_up_leaves_through_the_module_then_is_called_off_no_more(
         self,
         client: TestClient,

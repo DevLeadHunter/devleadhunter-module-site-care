@@ -393,6 +393,7 @@ const canOfferCarePlan: ComputedRef<boolean> = computed(
   (): boolean =>
     site.value !== null &&
     site.value.stage === 'contacted' &&
+    site.value.state.key !== 'do_not_contact' &&
     site.value.care_plan === null &&
     !isCarePlanFormOpen.value,
 )
