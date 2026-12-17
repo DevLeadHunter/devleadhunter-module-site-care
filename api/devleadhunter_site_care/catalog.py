@@ -88,6 +88,7 @@ class AddressDoubt(StrEnum):
     TITLE_SELLS_GAMBLING = "title_sells_gambling"
     TITLE_IN_ANOTHER_ALPHABET = "title_in_another_alphabet"
     FOREIGN_PAGE_WITH_PLANTED_CONTENT = "foreign_page_with_planted_content"
+    ARTICLES_PAGE_WITH_PLANTED_CONTENT = "articles_page_with_planted_content"
     VISIBLE_GAMBLING_LINK = "visible_gambling_link"
 
 

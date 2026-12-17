@@ -177,6 +177,8 @@ class SiteReading:
             writes its name in (Chinese, Japanese, Korean, Thai, Cyrillic).
         is_foreign_page_with_planted_content: Whether the home page is not written in French and the site
             shows what hacks plant: the address is then someone else's site rather than a hacked one.
+        is_articles_page_with_planted_content: Whether the home page is only a site of articles that presents no
+            business, and the site shows what hacks plant: the address is then someone else's site as well.
         hack_signs: The signs that someone else writes on the site, other than hidden gambling links.
         home_html: The home page's text, kept only until the signs of a hack are read.
         home_url: The address the home page was served from, kept only until the signs of a hack are read.
@@ -212,6 +214,7 @@ class SiteReading:
     has_gambling_title: bool = False
     has_title_in_another_alphabet: bool = False
     is_foreign_page_with_planted_content: bool = False
+    is_articles_page_with_planted_content: bool = False
     hack_signs: list[HackSign] = field(default_factory=list)
     home_html: str = ""
     home_url: str = ""
@@ -248,6 +251,8 @@ class SiteReading:
             return AddressDoubt.TITLE_IN_ANOTHER_ALPHABET
         if self.is_foreign_page_with_planted_content:
             return AddressDoubt.FOREIGN_PAGE_WITH_PLANTED_CONTENT
+        if self.is_articles_page_with_planted_content:
+            return AddressDoubt.ARTICLES_PAGE_WITH_PLANTED_CONTENT
         if self.gambling_links and not self.has_hidden_gambling_link:
             return AddressDoubt.VISIBLE_GAMBLING_LINK
         return None

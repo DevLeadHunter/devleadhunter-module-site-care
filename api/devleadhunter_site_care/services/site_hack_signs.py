@@ -10,6 +10,9 @@ A sign is sure when what was planted is recognised beyond doubt (gambling, count
 another country), or when the site answers the robot with a page its visitors cannot open. Anything an honest
 business could write stays unsure: a difference between two readers, words in French, the name of a medicine, a
 burst of posts. An unsure sign is put to a judge, and never told to the owner without its answer.
+
+A home page that shows something planted but neither a phone number nor the business's town is put to the judge
+too: when it is only a site of articles, the domain was most likely taken over, and no hack is told.
 """
 
 from __future__ import annotations
@@ -18,7 +21,7 @@ import asyncio
 import logging
 import re
 import secrets
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import UTC, datetime, timedelta
 from email.utils import parsedate_to_datetime
 from html import unescape
@@ -26,7 +29,7 @@ from typing import ClassVar
 from urllib.parse import urljoin
 
 from devleadhunter_site_care.catalog import HackSignKind
-from devleadhunter_site_care.services.hack_judge import HackJudge, hack_judge
+from devleadhunter_site_care.services.hack_judge import ExpectedBusiness, HackJudge, hack_judge
 from devleadhunter_site_care.services.site_reader import (
     HackSign,
     HiddenBlock,
@@ -863,52 +866,61 @@ class HackSignReader:
     }
     _SECONDS_PER_SITE: ClassVar[float] = 45.0
 
-    def __init__(self, reader: SiteReader, judge: HackJudge = hack_judge) -> None:
+    def __init__(
+        self, reader: SiteReader, judge: HackJudge = hack_judge, business: ExpectedBusiness | None = None
+    ) -> None:
         """
         Args:
             reader: The open reader the pages are read with.
-            judge: Who tells whether an unsure sign shows something foreign to the business.
+            judge: Who tells whether an unsure sign shows something foreign to the business, and whether a hacked
+                home page still presents it.
+            business: The business the site is listed for, None when unknown.
         """
         self._reader: SiteReader = reader
         self._judge: HackJudge = judge
+        self._business: ExpectedBusiness | None = business
 
     @classmethod
-    async def read_site(cls, reader: SiteReader, website: str) -> SiteReading:
+    async def read_site(cls, reader: SiteReader, website: str, business: ExpectedBusiness | None = None) -> SiteReading:
         """
         Read a site: its home page, its DNS, and the signs that someone else writes on it.
 
         Args:
             reader: The open reader.
             website: The site's address.
+            business: The business the site is listed for, None when unknown.
 
         Returns:
             The complete reading; a site that misbehaves never raises.
         """
         reading: SiteReading = await reader.read(website)
-        await cls(reader).read_into(reading)
+        await cls(reader, business=business).read_into(reading)
         return reading
 
     @classmethod
-    async def read_site_again(cls, reader: SiteReader, website: str, *, was_found_hacked: bool) -> SiteReading:
+    async def read_site_again(
+        cls, reader: SiteReader, website: str, *, was_found_hacked: bool, business: ExpectedBusiness | None = None
+    ) -> SiteReading:
         """
         Read a site already checked.
 
         A hack that no longer shows is looked for a second time: one file the server refused that once must not
-        take a hack off a sheet.
+        take a hack off a sheet. A reading that finds the address is someone else's site is kept as it is.
 
         Args:
             reader: The open reader.
             website: The site's address.
             was_found_hacked: Whether the site's last check found it hacked.
+            business: The business the site is listed for, None when unknown.
 
         Returns:
             The complete reading. When the first one lost the hack, the second one, unless it holds less of the
             hack than the first: the site did not answer, or none of the signs the first one kept shows any more.
         """
-        reading: SiteReading = await cls.read_site(reader, website)
-        if not was_found_hacked or reading.shows_a_hack:
+        reading: SiteReading = await cls.read_site(reader, website, business)
+        if not was_found_hacked or reading.shows_a_hack or reading.address_doubt is not None:
             return reading
-        second_reading: SiteReading = await cls.read_site(reader, website)
+        second_reading: SiteReading = await cls.read_site(reader, website, business)
         holds_less_of_the_hack: bool = not second_reading.was_read or (
             bool(reading.hack_signs) and not second_reading.hack_signs
         )
@@ -937,11 +949,31 @@ class HackSignReader:
         except Exception as error:
             logger.warning("[SiteCare] the hack signs of %s could not be read: %s", reading.host, error)
         judged_signs: list[HackSign] = [judged for sign in signs if (judged := await self._judged(sign)) is not None]
-        shows_something_planted: bool = any(sign.is_sure for sign in judged_signs)
+        shows_something_planted: bool = reading.has_hidden_gambling_link or any(sign.is_sure for sign in judged_signs)
         if shows_something_planted and HomePageFacts.is_written_for_another_country(home_page.text):
             reading.is_foreign_page_with_planted_content = True
             return
+        if shows_something_planted:
+            is_a_site_of_articles: bool | None = await self._is_a_site_of_articles(reading, home_page)
+            if is_a_site_of_articles:
+                reading.is_articles_page_with_planted_content = True
+                return
+            if is_a_site_of_articles is None:
+                judged_signs = [replace(sign, is_sure=False) for sign in judged_signs]
         reading.hack_signs = judged_signs
+
+    async def _is_a_site_of_articles(self, reading: SiteReading, home_page: ShownPage) -> bool | None:
+        """
+        Whether the judge finds a hacked home page to be only articles, None when it cannot tell: its signs then stay
+        unsure. Asked only of a page that shows neither a phone number nor the town of the business the site is listed
+        for, as a business's own page nearly always does.
+        """
+        business: ExpectedBusiness | None = self._business
+        if business is None or reading.shows_phone:
+            return False
+        if business.is_town_named_in(home_page.text):
+            return False
+        return await self._judge.is_a_site_of_articles(home_page.title, home_page.text, business)
 
     async def ghost_page(self, home_page: ShownPage) -> tuple[HackSign, ShownPage] | None:
         """

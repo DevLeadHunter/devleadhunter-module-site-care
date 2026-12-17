@@ -35,6 +35,7 @@ from devleadhunter_site_care.catalog import (
 from devleadhunter_site_care.french_departments import FrenchDepartments
 from devleadhunter_site_care.models.search import SiteCareSearch
 from devleadhunter_site_care.models.site import SiteCareSite
+from devleadhunter_site_care.services.hack_judge import ExpectedBusiness
 from devleadhunter_site_care.services.map_business_service import PlacedSite, map_business_service
 from devleadhunter_site_care.services.open_map import (
     ListedBusiness,
@@ -464,7 +465,9 @@ class SearchService:
         An address the source gives on a domain that receives no mail (a typing slip in a listing) is forgotten.
         """
         async with gate:
-            reading: SiteReading = await HackSignReader.read_site(reader, site.website)
+            reading: SiteReading = await HackSignReader.read_site(
+                reader, site.website, ExpectedBusiness.of(site.business_name, site.trade, site.city)
+            )
         check: SiteCheck = await site_service.check_of(
             reading,
             settings,
