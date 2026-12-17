@@ -183,6 +183,56 @@ def test_an_address_a_search_finds_on_someone_else_s_domain_gives_way_to_the_nex
     assert found == EmailAwayFromSite(email=email if is_kept else "accueil@jardins-guillot.test", source="search")
 
 
+@pytest.mark.parametrize(
+    ("email", "is_kept"),
+    [
+        pytest.param("jardins.guillot@courriel-ouest.test", True, id="whose mailbox spells the business's name"),
+        pytest.param("patron@orange.fr", True, id="on a public mailbox"),
+        pytest.param("service@createur-de-sites.test", False, id="of the agency that runs the page"),
+        pytest.param("commandes@pieces-auto-ouest.test", False, id="of a supplier"),
+    ],
+)
+def test_an_address_the_page_a_site_links_to_gives_on_someone_else_s_domain_gives_way_to_the_searches(
+    email: str, is_kept: bool
+) -> None:
+    pages: _Pages = _Pages({f"{_FACEBOOK_PAGE}/about": email.replace("@", "\\u0040")}, _CITED_ON_THE_WEB)
+
+    found: EmailAwayFromSite | None = asyncio.run(EmailAwayFromSiteFinder(pages).find(_business(), _HOME_PAGE))
+
+    assert found == (
+        EmailAwayFromSite(email=email, source="facebook")
+        if is_kept
+        else EmailAwayFromSite(email="accueil@jardins-guillot.test", source="search")
+    )
+
+
+@pytest.mark.parametrize(
+    ("email", "is_kept"),
+    [
+        pytest.param("jardins.guillot@courriel-ouest.test", True, id="whose mailbox spells the business's name"),
+        pytest.param("service@createur-de-sites.test", False, id="of the agency that runs the page"),
+    ],
+)
+def test_an_address_the_page_a_search_finds_gives_on_someone_else_s_domain_gives_way_to_the_next_search(
+    monkeypatch: pytest.MonkeyPatch, email: str, is_kept: bool
+) -> None:
+    found_page: str = "https://www.facebook.com/jardins.guillot.rennes"
+
+    async def find(_self: ContactFinder, facts: CandidateFacts, _trade: object) -> None:
+        facts.facebook_url = found_page
+
+    monkeypatch.setattr(ContactFinder, "find", find)
+    pages: _Pages = _Pages({f"{found_page}/about": email.replace("@", "\\u0040")}, _CITED_ON_THE_WEB)
+
+    found: EmailAwayFromSite | None = asyncio.run(EmailAwayFromSiteFinder(pages).find(_business(), None))
+
+    assert found == (
+        EmailAwayFromSite(email=email, source="facebook")
+        if is_kept
+        else EmailAwayFromSite(email="accueil@jardins-guillot.test", source="search")
+    )
+
+
 def test_an_address_the_mail_server_called_unknown_leaves_the_next_search_to_look(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:

@@ -3,8 +3,9 @@ Finds the email address of a business away from its site, when its own pages giv
 
 The Facebook page the site links to comes first: a business writes its address there. Then the searches the core
 runs for a prospect: the business's Facebook page, a wider search whose addresses a judge gives to the business or
-not, its phone number in directories. An address whose domain receives no mail is left out, and so is an address a
-search finds on someone else's domain: the agency that built the site, or a press agency, is cited next to its name.
+not, its phone number in directories. An address whose domain receives no mail is left out, and so is an address on
+someone else's domain, read on a Facebook page or found by a search: the agency that built the site or runs its page,
+a supplier, or a press agency, is cited next to its name.
 """
 
 from __future__ import annotations
@@ -257,13 +258,6 @@ class EmailAwayFromSiteFinder:
         self, business: BusinessLookedFor, home_html: str | None, refused_emails: Collection[str]
     ) -> EmailAwayFromSite | None:
         """The address of the Facebook page the site links to, else what the core's searches give."""
-        linked_page: str | None = (
-            FacebookPageEmails.page_linked_by(home_html, business.host, business.name) if home_html else None
-        )
-        if linked_page is not None:
-            on_linked_page: str | None = await self._email_of_facebook_page(linked_page, business.host)
-            if on_linked_page is not None and on_linked_page not in refused_emails:
-                return EmailAwayFromSite(email=on_linked_page, source="facebook")
         facts: CandidateFacts = CandidateFacts(
             name=business.name,
             trade_key=business.trade,
@@ -274,6 +268,17 @@ class EmailAwayFromSiteFinder:
             website=business.website,
             website_status=WebsiteStatus.LIVE.value,
         )
+        linked_page: str | None = (
+            FacebookPageEmails.page_linked_by(home_html, business.host, business.name) if home_html else None
+        )
+        if linked_page is not None:
+            on_linked_page: str | None = await self._email_of_facebook_page(linked_page, business.host)
+            if (
+                on_linked_page is not None
+                and on_linked_page not in refused_emails
+                and not self._belongs_to_a_third_party(on_linked_page, business, facts)
+            ):
+                return EmailAwayFromSite(email=on_linked_page, source="facebook")
         await ContactFinder(self._client, search_judge).find(facts, TradeCatalog.resolve(business.trade))
         if facts.refuses_advertising or facts.is_other_business:
             return None
@@ -291,7 +296,11 @@ class EmailAwayFromSiteFinder:
             and FacebookPageEmails.is_page_of(found_page, business.host, business.name)
         ):
             on_found_page: str | None = await self._email_of_facebook_page(found_page, business.host)
-            if on_found_page is not None and on_found_page not in refused_emails:
+            if (
+                on_found_page is not None
+                and on_found_page not in refused_emails
+                and not self._belongs_to_a_third_party(on_found_page, business, facts)
+            ):
                 return EmailAwayFromSite(email=on_found_page, source="facebook")
         cited: str | None = await self._email_cited_on_the_web(business)
         if cited is None or cited in refused_emails:
@@ -302,7 +311,8 @@ class EmailAwayFromSiteFinder:
     def _belongs_to_a_third_party(email: str, business: BusinessLookedFor, facts: CandidateFacts) -> bool:
         """
         Whether an address is neither on the site's domain, nor on a public mailbox, nor named after the business:
-        the agency that built the site, or a press agency, writes its own address on pages that name the business.
+        the agency that built the site or runs its Facebook page, a supplier, or a press agency, writes its own
+        address on pages that name the business.
         """
         return (
             bool(BusinessEmail.unexplained_domains([email], business.host))
