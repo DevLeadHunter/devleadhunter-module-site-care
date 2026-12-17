@@ -33,6 +33,7 @@ from devleadhunter_site_care.models.site import SiteCareSite
 from devleadhunter_site_care.services.google_view_page import google_view_page
 from devleadhunter_site_care.services.hidden_links_page import hidden_links_page
 from devleadhunter_site_care.services.owner_settings_service import OwnerSettings, owner_settings_service
+from devleadhunter_site_care.services.revealed_home_page import revealed_home_page
 from devleadhunter_site_care.services.send_service import send_service
 from devleadhunter_site_care.services.site_email_requests import SiteEmailRequest, site_email_requests
 from devleadhunter_site_care.services.site_evidence import SiteEvidence
@@ -215,6 +216,22 @@ class SiteNotificationCases:
         if problem_view.data.get("view") == SiteEvidence.SPAM_SITEMAPS_VIEW:
             return await spam_sitemaps_page.build(website_url)
         return await hidden_links_page.build(website_url)
+
+    async def site_page(self, website_url: str, problem_view: NotificationProblemView) -> str | None:
+        """
+        The site's home page with what it hides in view, which the core photographs in place of the site as it looks.
+
+        Args:
+            website_url: The site of the case.
+            problem_view: What the case asked to show.
+
+        Returns:
+            The page's HTML, None for a problem the home page does not hide, or when the site no longer hides anything
+            or does not answer.
+        """
+        if problem_view.data.get("point_key") != PointKey.HACKED.value or problem_view.data.get("view") is not None:
+            return None
+        return await revealed_home_page.build(website_url)
 
     def _notified_site(self, db: Session, notification: StoredNotification) -> _NotifiedSite | None:
         """The site a notification names, from its payload or, for an older one, from its link and its words."""

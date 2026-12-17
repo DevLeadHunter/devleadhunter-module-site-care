@@ -1119,6 +1119,9 @@ class SiteReader:
     }
     _MAX_PAGE_BYTES: ClassVar[int] = 700_000
     _TIMEOUT: ClassVar[httpx.Timeout] = httpx.Timeout(20.0, connect=10.0)
+    _DECLARED_CHARSET: ClassVar[re.Pattern[bytes]] = re.compile(
+        rb"<meta\b[^>]*?charset\s*=\s*[\"']?\s*([\w.:-]+)", re.IGNORECASE
+    )
 
     def __init__(self) -> None:
         self._client: httpx.AsyncClient | None = None
@@ -1296,7 +1299,28 @@ class SiteReader:
                 body += chunk
                 if len(body) > self._MAX_PAGE_BYTES:
                     break
-            return response, body.decode(response.encoding or "utf-8", "replace"), certificate_end
+            return response, self._text_of(response, body), certificate_end
+
+    @classmethod
+    def _text_of(cls, response: httpx.Response, body: bytes) -> str:
+        """
+        A page's text, decoded as a browser does: with the charset its headers give, else the one its first tags declare.
+
+        Args:
+            response: The response the page came with.
+            body: The page as it was served.
+
+        Returns:
+            The page's text, read as UTF-8 when no known charset is given.
+        """
+        charset: str = response.encoding or "utf-8"
+        declared_charset: re.Match[bytes] | None = cls._DECLARED_CHARSET.search(body[:1024])
+        if response.charset_encoding is None and declared_charset is not None:
+            charset = declared_charset.group(1).decode("ascii")
+        try:
+            return body.decode(charset, "replace")
+        except LookupError:
+            return body.decode("utf-8", "replace")
 
     async def _read_dns(self, reading: SiteReading) -> None:
         """Read the mail records of the site's domain and of the domains of the addresses it shows."""

@@ -25,7 +25,9 @@ class HiddenLinksPage:
         "l’adresse où il mène."
     )
     _LINK_OPENING_TAG: ClassVar[re.Pattern[str]] = re.compile(r"<a\s", re.IGNORECASE)
-    _SCRIPT_TAG: ClassVar[re.Pattern[str]] = re.compile(r"<script\b.*?</script\s*>", re.IGNORECASE | re.DOTALL)
+    _COMMENT_OR_SCRIPT: ClassVar[re.Pattern[str]] = re.compile(
+        r"(<!--.*?-->)|<script\b.*?</script\s*>", re.IGNORECASE | re.DOTALL
+    )
     _FRAME_STYLE: ClassVar[str] = (
         "body{margin:0;background:#fff}"
         "#dlh-revealed{box-sizing:border-box;max-width:440px;margin:24px;padding:24px 28px;border:4px solid #dc2626;"
@@ -60,7 +62,7 @@ class HiddenLinksPage:
         Returns:
             The same HTML, in which nothing runs.
         """
-        return cls._SCRIPT_TAG.sub("", page_html)
+        return cls._COMMENT_OR_SCRIPT.sub(lambda found: found.group(1) or "", page_html)
 
     @staticmethod
     def harmless_head_tags(page_url: str) -> str:
@@ -79,6 +81,25 @@ class HiddenLinksPage:
             f'<base href="{html.escape(page_url, quote=True)}">'
         )
 
+    @classmethod
+    def hidden_contents(cls, page_html: str, host: str) -> list[str]:
+        """
+        What a hack hides in a home page: its blocks of casino links, or else the other things it hid there.
+
+        Args:
+            page_html: The home page's HTML.
+            host: The site's host, whose own links never count.
+
+        Returns:
+            What each block holds (the whole link when the link itself is hidden), once, as the site serves it, in the
+            page's order; empty when the page hides nothing planted.
+        """
+        blocks: list[HiddenBlock] = (
+            HomePageFacts.hidden_gambling_blocks(page_html, host)
+            or HackSignFacts.hidden_content(page_html, host).blocks
+        )
+        return list(dict.fromkeys(cls._shown(page_html, block) for block in blocks))
+
     async def build(self, website_url: str) -> str | None:
         """
         The page of what a site's home page hides, read from it now.
@@ -95,13 +116,9 @@ class HiddenLinksPage:
             return None
         page_html, page_url = home_page
         host: str = SiteAddress.host_of(website_url)
-        blocks: list[HiddenBlock] = (
-            HomePageFacts.hidden_gambling_blocks(page_html, host)
-            or HackSignFacts.hidden_content(page_html, host).blocks
-        )
-        if not blocks:
+        hidden_contents: list[str] = self.hidden_contents(page_html, host)
+        if not hidden_contents:
             return None
-        hidden_contents: list[str] = list(dict.fromkeys(self._shown(page_html, block) for block in blocks))
         return self.render(hidden_contents, host=host, page_url=page_url)
 
     @classmethod

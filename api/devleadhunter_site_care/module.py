@@ -179,6 +179,19 @@ class SiteCareModule(ProductModule):
         """
         return await site_notification_cases.problem_page(website_url, problem_view)
 
+    async def notification_site_page(self, website_url: str, problem_view: NotificationProblemView) -> str | None:
+        """
+        The home page of a hacked site with what it hides in view, for the core to photograph in place of the site.
+
+        Args:
+            website_url: The site of the case.
+            problem_view: What the case asked to show.
+
+        Returns:
+            The page's HTML, None to photograph the site as it looks.
+        """
+        return await site_notification_cases.site_page(website_url, problem_view)
+
     async def send_notification_email(
         self, db: Session, notification: StoredNotification, case_key: str, *, subject: str, body: str
     ) -> str:
