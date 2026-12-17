@@ -31,6 +31,7 @@ from devleadhunter_site_care.services.email_away_from_site import (
     EmailAwayFromSite,
     EmailAwayFromSiteFinder,
 )
+from devleadhunter_site_care.services.hack_judge import ExpectedBusiness
 from devleadhunter_site_care.services.owner_settings_service import OwnerSettings
 from devleadhunter_site_care.services.site_email_finder import BusinessEmail, SiteEmailFinder
 from devleadhunter_site_care.services.site_hack_signs import HackSignReader
@@ -460,11 +461,12 @@ class SiteService:
             What was just read.
         """
         website: str = site.website
+        business: ExpectedBusiness = ExpectedBusiness.of(site.business_name, site.trade, site.city)
         was_found_hacked: bool = StoredHackPoint.is_told(site.points)
         db.commit()
         async with SiteReader() as reader:
             reading: SiteReading = await HackSignReader.read_site_again(
-                reader, website, was_found_hacked=was_found_hacked
+                reader, website, was_found_hacked=was_found_hacked, business=business
             )
         db.refresh(site)
         return reading

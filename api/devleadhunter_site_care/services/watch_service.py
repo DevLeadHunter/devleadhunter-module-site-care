@@ -22,6 +22,7 @@ from core.database import SessionLocal
 from devleadhunter_site_care.catalog import KIND_LABELS, IssueKind, PointKey, PointState, SiteStatus, WatchEventKind
 from devleadhunter_site_care.models.site import SiteCareSite
 from devleadhunter_site_care.models.watch_event import SiteCareWatchEvent
+from devleadhunter_site_care.services.hack_judge import ExpectedBusiness
 from devleadhunter_site_care.services.owner_settings_service import owner_settings_service
 from devleadhunter_site_care.services.site_hack_signs import HackSignReader
 from devleadhunter_site_care.services.site_points import FrenchDates, SitePoint, StoredHackPoint
@@ -78,11 +79,13 @@ class _SiteDueForARecheck:
         site_id: The site.
         website: Its address.
         was_found_hacked: Whether its last check found it hacked.
+        business: The business it is listed for.
     """
 
     site_id: int
     website: str
     was_found_hacked: bool
+    business: ExpectedBusiness
 
 
 @dataclass(frozen=True)
@@ -331,9 +334,18 @@ class WatchService:
         self._next_pass_after = now_monotonic + self._SECONDS_BETWEEN_PASSES
         with SessionLocal() as db:
             due: list[_SiteDueForARecheck] = [
-                _SiteDueForARecheck(site_id, website, StoredHackPoint.is_told(points))
-                for site_id, website, points in db.execute(
-                    select(SiteCareSite.id, SiteCareSite.website, SiteCareSite.points)
+                _SiteDueForARecheck(
+                    site_id, website, StoredHackPoint.is_told(points), ExpectedBusiness.of(business_name, trade, city)
+                )
+                for site_id, website, points, business_name, trade, city in db.execute(
+                    select(
+                        SiteCareSite.id,
+                        SiteCareSite.website,
+                        SiteCareSite.points,
+                        SiteCareSite.business_name,
+                        SiteCareSite.trade,
+                        SiteCareSite.city,
+                    )
                     .where(self._is_due_for_a_recheck())
                     .order_by(SiteCareSite.checked_at)
                     .limit(self._SITES_PER_PASS)
@@ -344,7 +356,10 @@ class WatchService:
         async with SiteReader() as reader:
             readings: list[SiteReading] = [
                 await HackSignReader.read_site_again(
-                    reader, due_site.website, was_found_hacked=due_site.was_found_hacked
+                    reader,
+                    due_site.website,
+                    was_found_hacked=due_site.was_found_hacked,
+                    business=due_site.business,
                 )
                 for due_site in due
             ]

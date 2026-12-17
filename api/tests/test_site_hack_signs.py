@@ -7,15 +7,18 @@ import base64
 from datetime import UTC, datetime, timedelta
 from email.utils import format_datetime
 from types import SimpleNamespace
+from typing import Any
 
 import httpx
 import pytest
 from conftest import reading_of
 
+from services.llm_service import llm_service
+
 from devleadhunter_site_care.catalog import AddressDoubt, HackSignKind, IssueKind, PointKey, PointState
 from devleadhunter_site_care.services.address_doubt_wording import AddressDoubtWording
 from devleadhunter_site_care.services.google_view_page import GoogleViewPage
-from devleadhunter_site_care.services.hack_judge import HackJudge
+from devleadhunter_site_care.services.hack_judge import ExpectedBusiness, HackJudge
 from devleadhunter_site_care.services.site_evidence import SiteEvidence
 from devleadhunter_site_care.services.site_hack_signs import HackSignFacts, HackSignReader, PlantedWords, ShownPage
 from devleadhunter_site_care.services.site_points import SitePoint, SitePointReader, StoredHackPoint
@@ -41,6 +44,10 @@ _JAPANESE_SHOP_WORDS: str = "新品未開封の腕時計とバッグを特別価
 _INDONESIAN_GAMBLING_WORDS: str = (
     "Daftar situs slot online gacor terpercaya hari ini, bandar togel resmi dengan kemenangan paling gampang. "
     "Tempat bermain slot dan togel setiap hari, akses pasti untuk semua pemain. "
+)
+_MAGAZINE_WORDS: str = (
+    "Le carnet gourmand : nos recettes de saison, nos conseils pour bien choisir ses produits et les "
+    "dernières tendances de la cuisine. Lisez nos articles et nos guides pour mieux cuisiner chez vous. "
 )
 _READ_AT: datetime = datetime(2026, 12, 15, 20, 0)
 _UNRELATED_FRENCH_SHOP_WORDS: str = (
@@ -576,16 +583,26 @@ class SiteReadFromAList(SiteReader):
 
 
 class JudgeWithOneAnswer(HackJudge):
-    """A judge that answers every unsure sign the same way."""
+    """A judge that answers every unsure sign the same way, and every hacked home page the same way."""
 
-    def __init__(self, answer: bool | None) -> None:
+    def __init__(self, answer: bool | None, *, articles_answer: bool | None = None) -> None:
         self._answer: bool | None = answer
+        self._articles_answer: bool | None = articles_answer
+        self.home_pages_asked: list[str] = []
 
     async def is_foreign_to_the_business(self, sign: HackSign) -> bool | None:
         return self._answer
 
+    async def is_a_site_of_articles(self, title: str, text: str, business: ExpectedBusiness) -> bool | None:
+        self.home_pages_asked.append(title)
+        return self._articles_answer
+
 
 _NOT_FOUND: ServedPage = ServedPage(404, _HOME_URL, _html("Page introuvable - Jardins Guillot", _GARDEN_WORDS))
+_CASINO_FEED: ServedPage = ServedPage(
+    200, f"{_HOME_URL}feed/", f"<rss><item><title>Best Online Casinos</title><link>{_HOME_URL}c/</link></item></rss>"
+)
+_GUILLOT: ExpectedBusiness = ExpectedBusiness.of("Jardins Guillot", "paysagiste", "Vitré")
 _HOME_SERVED: ServedPage = ServedPage(200, _HOME_URL, _HOME_PAGE.html)
 
 
@@ -656,6 +673,17 @@ class TestReadingASite:
         assert kept_over_a_clean_reading is in_doubt
         assert kept_over_a_silent_site is clean
 
+    def test_a_hacked_site_found_to_be_someone_else_s_is_not_read_a_second_time(self) -> None:
+        taken_over = reading_of(_HOST, is_articles_page_with_planted_content=True)
+
+        kept = asyncio.run(
+            HackSignReader.read_site_again(
+                SiteReadFromAList([taken_over, reading_of(_HOST)]), _HOME_URL, was_found_hacked=True
+            )
+        )
+
+        assert kept is taken_over
+
     def test_a_site_that_serves_a_shop_to_google_is_read_as_hacked(self) -> None:
         japanese_shop = ServedPage(200, _HOME_URL, _html("腕時計 特別価格", _JAPANESE_SHOP_WORDS))
 
@@ -704,20 +732,104 @@ class TestReadingASite:
 
         assert [sign.is_sure for sign in reading.hack_signs] == expected
 
-    def test_a_home_page_that_is_not_french_and_shows_planted_content_is_someone_else_s_site(self) -> None:
+    @pytest.mark.parametrize(
+        ("pages", "facts"),
+        [({("visitor", f"{_HOME_URL}feed/"): _CASINO_FEED}, {}), ({}, {"has_hidden_gambling_link": True})],
+        ids=["a sign of a hack", "a hidden gambling link"],
+    )
+    def test_a_home_page_that_is_not_french_and_shows_planted_content_is_someone_else_s_site(
+        self, pages: dict[tuple[str, str], ServedPage], facts: dict[str, object]
+    ) -> None:
         english_blog = _html("My food blog", "Welcome to my blog about street food and travel around the world. " * 3)
-        reading = reading_of(_HOST, home_html=english_blog, home_url=_HOME_URL)
-        feed = ServedPage(
-            200,
-            f"{_HOME_URL}feed/",
-            f"<rss><item><title>Best Online Casinos</title><link>{_HOME_URL}c/</link></item></rss>",
-        )
-        reader = SiteServedFromMemory(reading, {("visitor", f"{_HOME_URL}feed/"): feed}, {"visitor": _NOT_FOUND})
+        reading = reading_of(_HOST, home_html=english_blog, home_url=_HOME_URL, **facts)
+        reader = SiteServedFromMemory(reading, pages, {"visitor": _NOT_FOUND})
 
-        asyncio.run(HackSignReader(reader, JudgeWithOneAnswer(None)).read_into(reading))
+        judge = JudgeWithOneAnswer(None, articles_answer=True)
+
+        asyncio.run(HackSignReader(reader, judge, _GUILLOT).read_into(reading))
 
         assert reading.hack_signs == []
         assert reading.address_doubt == AddressDoubt.FOREIGN_PAGE_WITH_PLANTED_CONTENT
+        assert judge.home_pages_asked == []
+
+    @pytest.mark.parametrize(
+        ("pages", "facts"),
+        [({("visitor", f"{_HOME_URL}feed/"): _CASINO_FEED}, {}), ({}, {"has_hidden_gambling_link": True})],
+        ids=["a sign of a hack", "a hidden gambling link"],
+    )
+    def test_a_hacked_home_page_of_articles_is_someone_else_s_site(
+        self, pages: dict[tuple[str, str], ServedPage], facts: dict[str, object]
+    ) -> None:
+        magazine = _html("Le carnet gourmand", _MAGAZINE_WORDS)
+        reading = reading_of(_HOST, home_html=magazine, home_url=_HOME_URL, shows_phone=False, **facts)
+        judge = JudgeWithOneAnswer(None, articles_answer=True)
+        reader = SiteServedFromMemory(reading, pages, {"visitor": _NOT_FOUND})
+
+        asyncio.run(HackSignReader(reader, judge, _GUILLOT).read_into(reading))
+
+        assert reading.hack_signs == []
+        assert reading.address_doubt == AddressDoubt.ARTICLES_PAGE_WITH_PLANTED_CONTENT
+        assert judge.home_pages_asked == ["Le carnet gourmand"]
+
+    @pytest.mark.parametrize(
+        ("words", "shows_phone", "business", "articles_answer", "is_judge_asked"),
+        [
+            (_MAGAZINE_WORDS, True, _GUILLOT, True, False),
+            (_MAGAZINE_WORDS + "Notre rédaction : 35500 VITRE. ", False, _GUILLOT, True, False),
+            (_MAGAZINE_WORDS, False, None, True, False),
+            (_MAGAZINE_WORDS, False, _GUILLOT, False, True),
+        ],
+        ids=[
+            "a phone on the page",
+            "the town on the page",
+            "an unknown business",
+            "the page of a business",
+        ],
+    )
+    def test_a_hacked_home_page_that_may_present_the_business_keeps_its_hack(
+        self,
+        words: str,
+        shows_phone: bool,
+        business: ExpectedBusiness | None,
+        articles_answer: bool | None,
+        is_judge_asked: bool,
+    ) -> None:
+        home_page = _html("Le carnet gourmand", words)
+        reading = reading_of(_HOST, home_html=home_page, home_url=_HOME_URL, shows_phone=shows_phone)
+        judge = JudgeWithOneAnswer(None, articles_answer=articles_answer)
+        reader = SiteServedFromMemory(
+            reading, {("visitor", f"{_HOME_URL}feed/"): _CASINO_FEED}, {"visitor": _NOT_FOUND}
+        )
+
+        asyncio.run(HackSignReader(reader, judge, business).read_into(reading))
+
+        assert [sign.kind for sign in reading.hack_signs] == [HackSignKind.SPAM_POSTS.value]
+        assert reading.address_doubt is None
+        assert bool(judge.home_pages_asked) is is_judge_asked
+
+    def test_a_hacked_home_page_the_judge_cannot_tell_from_a_site_of_articles_keeps_its_hack_unsure(self) -> None:
+        magazine = _html("Le carnet gourmand", _MAGAZINE_WORDS)
+        reading = reading_of(_HOST, home_html=magazine, home_url=_HOME_URL, shows_phone=False)
+        reader = SiteServedFromMemory(
+            reading, {("visitor", f"{_HOME_URL}feed/"): _CASINO_FEED}, {"visitor": _NOT_FOUND}
+        )
+
+        asyncio.run(HackSignReader(reader, JudgeWithOneAnswer(None, articles_answer=None), _GUILLOT).read_into(reading))
+
+        assert [(sign.kind, sign.is_sure) for sign in reading.hack_signs] == [(HackSignKind.SPAM_POSTS.value, False)]
+        assert not reading.shows_a_hack
+        assert reading.address_doubt is None
+
+    def test_the_judge_is_not_asked_of_a_home_page_where_nothing_planted_shows(self) -> None:
+        magazine = _html("Le carnet gourmand", _MAGAZINE_WORDS)
+        reading = reading_of(_HOST, home_html=magazine, home_url=_HOME_URL, shows_phone=False)
+        judge = JudgeWithOneAnswer(None, articles_answer=True)
+        reader = SiteServedFromMemory(reading, {}, {"visitor": _NOT_FOUND})
+
+        asyncio.run(HackSignReader(reader, judge, _GUILLOT).read_into(reading))
+
+        assert reading.address_doubt is None
+        assert judge.home_pages_asked == []
 
     def test_a_gambling_business_a_doubtful_address_and_an_unread_site_are_not_read_further(self) -> None:
         casino_reading, casino_reader = _signs_read({}, host="casino-de-la-plage.test")
@@ -871,7 +983,11 @@ class TestSomeoneElseSSite:
         assert reading.address_doubt == AddressDoubt.LEADS_TO_GAMBLING_SITE
 
     def test_each_new_doubt_has_its_words(self) -> None:
-        for facts in ({"has_title_in_another_alphabet": True}, {"is_foreign_page_with_planted_content": True}):
+        for facts in (
+            {"has_title_in_another_alphabet": True},
+            {"is_foreign_page_with_planted_content": True},
+            {"is_articles_page_with_planted_content": True},
+        ):
             site = SimpleNamespace(reading=reading_of(_HOST, **facts).to_json())
 
             assert AddressDoubtWording.list_line_of(site) != "Adresse à vérifier à la main"
@@ -920,3 +1036,24 @@ class TestWhatIsKept:
         assert "Titre de la page servie à Google :</strong> Montres &lt;b&gt;" in page
         assert "Titre que voient ses visiteurs :</strong> Jardins Guillot" in page
         assert "Montres de luxe" in page and "Paysagiste" not in page
+
+
+class TestHackJudge:
+    def test_a_home_page_is_asked_about_with_the_business_the_site_is_listed_for(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        questions: list[str] = []
+
+        async def complete_json(messages: list[dict[str, Any]], **_options: object) -> dict[str, Any]:
+            questions.append(messages[1]["content"])
+            return {"articles": True, "foreign": False}
+
+        monkeypatch.setattr(type(llm_service), "is_configured", property(lambda _self: True))
+        monkeypatch.setattr(llm_service, "complete_json", complete_json)
+
+        verdict = asyncio.run(HackJudge().is_a_site_of_articles("Le carnet gourmand", _MAGAZINE_WORDS, _GUILLOT))
+
+        assert verdict is True
+        assert questions == [
+            f"Listed business: Jardins Guillot, Paysagiste, Vitré\nHome page: Le carnet gourmand | {_MAGAZINE_WORDS}"
+        ]

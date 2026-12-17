@@ -48,9 +48,11 @@ from devleadhunter_site_care.module import SiteCareModule
 from devleadhunter_site_care.services import owner_settings_service as owner_settings_service_module
 from devleadhunter_site_care.services.assistant_service import AssistantService
 from devleadhunter_site_care.services.email_away_from_site import EmailAwayFromSite
+from devleadhunter_site_care.services.hack_judge import ExpectedBusiness
 from devleadhunter_site_care.services.search_service import search_service
 from devleadhunter_site_care.services.send_service import SendService
 from devleadhunter_site_care.services.site_email_requests import FirstEmailEssentials
+from devleadhunter_site_care.services.site_hack_signs import HackSignReader
 from devleadhunter_site_care.services.site_reader import HackSign, HiddenGamblingLink, SiteReader, SiteReading
 from devleadhunter_site_care.services.watch_service import watch_service
 from devleadhunter_site_care.services.worker import site_care_worker
@@ -2100,6 +2102,40 @@ class TestCareAndWatch:
 
         db.refresh(site)
         assert (site.checked_at, site.lead_point) == (read_again_at, PointKey.HACKED.value)
+
+    def test_each_reading_of_a_site_knows_the_business_it_is_listed_for(
+        self,
+        client: TestClient,
+        auth_headers: dict[str, str],
+        db: Session,
+        owner: User,
+        core_search: ProspectSearch,
+        readings: dict[str, SiteReading],
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        businesses_read_for: list[ExpectedBusiness | None] = []
+        read_site = HackSignReader.read_site
+
+        async def read_site_noting_its_business(
+            reader: SiteReader, website: str, business: ExpectedBusiness | None = None
+        ) -> SiteReading:
+            businesses_read_for.append(business)
+            return await read_site(reader, website, business)
+
+        monkeypatch.setattr(HackSignReader, "read_site", read_site_noting_its_business)
+        host = "bellanger-electricite.test"
+        _candidate(db, owner, core_search, "Bellanger Électricité", host)
+        readings[host] = reading_of(host, gambling_links=["bahis.example"], has_hidden_gambling_link=True)
+        _run_search(client, auth_headers, trades=[], country="FR", cities=[], count=10)
+        site = db.execute(select(SiteCareSite)).scalars().one()
+        client.post(f"{_SITES}/{site.id}/recheck", headers=auth_headers)
+        site.checked_at = naive_utc_now() - timedelta(days=30)
+        db.commit()
+        watch_service._next_pass_after = 0.0
+
+        asyncio.run(watch_service.recheck_due_sites())
+
+        assert businesses_read_for == [ExpectedBusiness.of("Bellanger Électricité", "paysagiste", "Reims")] * 3
 
     def test_an_old_check_is_refreshed_and_a_site_that_fell_is_noted(
         self,

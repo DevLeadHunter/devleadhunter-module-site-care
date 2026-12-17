@@ -17,6 +17,7 @@ class AddressDoubtWording:
         AddressDoubt.TITLE_SELLS_GAMBLING: "Le site affiche des jeux d’argent",
         AddressDoubt.TITLE_IN_ANOTHER_ALPHABET: "Le site s’affiche dans une autre langue",
         AddressDoubt.FOREIGN_PAGE_WITH_PLANTED_CONTENT: "Le site n’est plus en français et montre autre chose",
+        AddressDoubt.ARTICLES_PAGE_WITH_PLANTED_CONTENT: "Le site ne présente plus l’entreprise",
         AddressDoubt.VISIBLE_GAMBLING_LINK: "Lien visible vers un site de jeux d’argent",
     }
     _LIST_LINE_WITHOUT_REASON: ClassVar[str] = "Adresse à vérifier à la main"
@@ -72,6 +73,12 @@ class AddressDoubtWording:
                 "La page d’accueil n’est plus écrite en français, et le site montre ce que les pirates y mettent "
                 "d’habitude (jeux d’argent, articles ou liens sans rapport). Le nom de domaine a sans doute été "
                 f"repris. {cls._DO_NOT_WRITE_ADVICE}"
+            )
+        if doubt == AddressDoubt.ARTICLES_PAGE_WITH_PLANTED_CONTENT:
+            return (
+                "La page d’accueil ne présente plus l’entreprise : on n’y lit que des articles (magazine, blog). Le "
+                "site montre aussi ce que les pirates y mettent d’habitude (jeux d’argent, pages ou liens sans "
+                f"rapport). Le nom de domaine a sans doute été repris. {cls._DO_NOT_WRITE_ADVICE}"
             )
         if doubt == AddressDoubt.VISIBLE_GAMBLING_LINK:
             return (
