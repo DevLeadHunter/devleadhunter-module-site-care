@@ -86,7 +86,7 @@ class ContactedSite:
 
     @property
     def is_scheduled(self) -> bool:
-        """Whether its first email has not left yet."""
+        """Whether its first email waits for its time."""
         return self.site.written_at is None
 
     @property

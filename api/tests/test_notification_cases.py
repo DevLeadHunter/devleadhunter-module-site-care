@@ -220,6 +220,23 @@ class TestTheNotificationOfASite:
         with pytest.raises(NotificationActionError, match="Déjà écrit"):
             SiteCareModule().notification_email_request(db, notification, f"site-{site.id}")
 
+    def test_a_bounce_says_which_business_did_not_get_the_first_message(self, db: Session, owner: User) -> None:
+        site = _site(db, owner, "Jardins Guillot", "jardins-guillot.test", powered_by="PHP/7.4.33")
+        site.email = None
+        db.commit()
+        notification: StoredNotification = _notification(
+            site,
+            "n’a pas reçu le premier mail : son adresse l’a refusé",
+            {"kind": "bounced", "site_id": site.id},
+        )
+
+        detail = SiteCareModule().notification_detail(db, notification)
+
+        assert detail is not None and detail.open_url == f"/dashboard/site-care/sites/{site.id}"
+        assert detail.cases[0].summary.startswith(
+            "Jardins Guillot n’a pas reçu le premier mail : son adresse l’a refusé. Le point relevé :"
+        )
+
     def test_a_notification_that_names_no_site_of_the_owner_has_no_case(self, db: Session, owner: User) -> None:
         stranger = User(name="Autre", email="autre@example.com", hashed_password="x")
         db.add(stranger)

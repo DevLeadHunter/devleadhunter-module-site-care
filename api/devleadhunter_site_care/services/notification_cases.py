@@ -52,6 +52,7 @@ class NotificationKind:
     HACKED: ClassVar[str] = "hacked"
     WORSE: ClassVar[str] = "worse"
     PAGE_EVENT: ClassVar[str] = "page_event"
+    BOUNCED: ClassVar[str] = "bounced"
 
 
 @dataclass(frozen=True)
@@ -298,7 +299,7 @@ class SiteNotificationCases:
     def _summary_of(point: SitePoint | None, kind: str, notification: StoredNotification, site: SiteCareSite) -> str:
         """What happened, in one to three sentences."""
         checked: str = f"Contrôlé le {FrenchDates.full(site.checked_at.date())}."
-        if kind == NotificationKind.PAGE_EVENT:
+        if kind in (NotificationKind.PAGE_EVENT, NotificationKind.BOUNCED):
             event: str = notification.body.split(" · ", 1)[-1].strip()
             return f"{site.business_name} {event}. " + (f"Le point relevé : {point.fact}" if point is not None else "")
         if point is None:

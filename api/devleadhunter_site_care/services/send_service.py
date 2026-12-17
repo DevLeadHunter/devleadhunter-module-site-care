@@ -14,16 +14,19 @@ from __future__ import annotations
 
 import asyncio
 import logging
+from collections.abc import Sequence
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 from typing import ClassVar
 
-from sqlalchemy import select
+from sqlalchemy import Row, select
 from sqlalchemy.orm import Session
 
 from core.clock import naive_utc_now
 from core.config import settings as core_settings
+from core.database import SessionLocal
 from core.product_modules.notification_detail import NotificationProblemPhotograph, NotificationProblemView
+from enums.email_status import EmailStatus
 from enums.scheduled_email_status import ScheduledEmailStatus
 from enums.source import Source
 from enums.website_status import WebsiteStatus
@@ -41,6 +44,7 @@ from services.contact_lock_service import contact_lock_service
 from services.email_sending_service import EmailSendingService
 from services.email_signatures import get_default_signature, render_default_signature_html
 from services.notification_detail_service import notification_detail_service
+from services.notification_service import notification_service
 from services.organization_service import organization_service
 from services.prospect_emails import set_prospect_emails
 from services.prospect_search.contact_finder import EmailDomainCheck
@@ -52,7 +56,7 @@ from services.scheduled_email_service import KIND_MODULE_EMAIL, ScheduledEmailEr
 from services.sending_identity import SendingIdentity, SendingNotConfiguredError, resolve_sending_identity
 from services.unsubscribe_service import unsubscribe_service
 
-from devleadhunter_site_care import MODULE_KEY
+from devleadhunter_site_care import MODULE_KEY, NOTIFICATION_TAG
 from devleadhunter_site_care.models.sent_message import SiteCareSentMessage
 from devleadhunter_site_care.models.site import SiteCareSite
 from devleadhunter_site_care.services.kept_proof_photo import KeptProofPhoto
@@ -88,11 +92,32 @@ class PlannedEmails:
     follow_ups: dict[int, ScheduledEmail] = field(default_factory=dict)
 
 
+@dataclass(frozen=True)
+class ReopenedSite:
+    """
+    A site whose first message its address refused, counted as never written again.
+
+    Attributes:
+        site_id: The site.
+        user_id: Its owner.
+        business_name: The business.
+        email_log_id: The core's log of the refused message.
+        bounced_at: When the address refused it.
+    """
+
+    site_id: int
+    user_id: int
+    business_name: str
+    email_log_id: int
+    bounced_at: datetime | None
+
+
 class SendService:
     """Sends a site's first message, its one follow-up and a client's monthly report."""
 
     PROOF_PATIENCE: ClassVar[timedelta] = timedelta(seconds=45)
     PLANNED_PROOF_PATIENCE: ClassVar[timedelta] = timedelta(minutes=2)
+    TOLD_BOUNCE_MAX_AGE: ClassVar[timedelta] = timedelta(days=1)
     MISSING_PROOF_REFUSAL: ClassVar[str] = (
         "La photo de la preuve n’a pas pu être prise. Relisez le site, puis réessayez."
     )
@@ -817,6 +842,86 @@ class SendService:
         db.commit()
         if not await EmailDomainCheck().receives_mail(typed_email):
             raise SiteCareError(self.NO_MAIL_SERVER_REFUSAL.format(email=typed_email))
+
+    async def reopen_sites_whose_first_message_bounced(self) -> int:
+        """
+        Count as never written each site whose last email is a first message its address refused, and tell its owner.
+
+        The owner gets the link of the site's sheet, as a site without an address shows in no list; the push takes
+        the tag of the core's about the bounce, and replaces it on the phone. A bounce older than
+        :attr:`TOLD_BOUNCE_MAX_AGE` is not told: the first check after a stop counts the old ones in silence. A push
+        that fails is logged and leaves the others their turn: its site is not checked again.
+
+        Returns:
+            How many sites count as never written again.
+        """
+        reopened_sites: list[ReopenedSite] = await asyncio.to_thread(self._reopen_sites_whose_first_message_bounced)
+        told_since: datetime = naive_utc_now() - self.TOLD_BOUNCE_MAX_AGE
+        for reopened in reopened_sites:
+            if reopened.bounced_at is None or reopened.bounced_at < told_since:
+                continue
+            try:
+                await notification_service.notify_module_event(
+                    user_id=reopened.user_id,
+                    category=MODULE_KEY,
+                    level="warning",
+                    title=reopened.business_name,
+                    body=f"{NOTIFICATION_TAG} · n’a pas reçu le premier mail : son adresse l’a refusé",
+                    url=f"/dashboard/site-care/sites/{reopened.site_id}",
+                    tag=f"email-{reopened.email_log_id}",
+                    payload={"kind": "bounced", "site_id": reopened.site_id},
+                )
+            except Exception:
+                logger.warning("[SiteCare] could not tell the bounce of site %s", reopened.site_id, exc_info=True)
+        return len(reopened_sites)
+
+    def _reopen_sites_whose_first_message_bounced(self) -> list[ReopenedSite]:
+        """
+        Count as never written each site whose last email is a first message its address refused.
+
+        The business never received it, so nothing of that message stays: its address is refused for the site for
+        good, as a mailbox its server calls unknown before sending, and taken off the site while it is still its own;
+        the follow-up planned after it is called off and the openings of its page are forgotten. Another address found
+        or typed takes its place, and a first message can leave for it. A message answered after its bounce stays
+        written.
+
+        Returns:
+            The sites counted as never written again.
+        """
+        with SessionLocal() as db:
+            bounced: Sequence[Row[tuple[SiteCareSite, int, str, datetime | None]]] = db.execute(
+                select(SiteCareSite, EmailLog.id, EmailLog.recipient_email, EmailLog.bounced_at)
+                .join(SiteCareSentMessage, SiteCareSentMessage.email_log_id == SiteCareSite.last_email_log_id)
+                .join(EmailLog, EmailLog.id == SiteCareSite.last_email_log_id)
+                .where(
+                    SiteCareSite.written_at.is_not(None),
+                    SiteCareSentMessage.kind == FIRST_MESSAGE,
+                    EmailLog.status == EmailStatus.BOUNCED.value,
+                )
+            ).all()
+            reopened_sites: list[ReopenedSite] = []
+            for site, email_log_id, bounced_email, bounced_at in bounced:
+                reopened_sites.append(
+                    ReopenedSite(
+                        site_id=site.id,
+                        user_id=site.user_id,
+                        business_name=site.business_name,
+                        email_log_id=email_log_id,
+                        bounced_at=bounced_at,
+                    )
+                )
+                site.refused_emails = [*(site.refused_emails or []), bounced_email]
+                if site.email is not None and site.email.lower() == bounced_email.lower():
+                    site.email, site.email_source = None, None
+                site.written_at, site.first_message_page = None, None
+                site.page_opened_at, site.page_last_opened_at, site.page_open_count = None, None, 0
+                planned_follow_up: ScheduledEmail | None = scheduled_email_service.pending_module_email(
+                    db, user_id=site.user_id, module_key=MODULE_KEY, record_key=f"{site.id}{_FOLLOW_UP_RECORD_SUFFIX}"
+                )
+                if planned_follow_up is not None:
+                    scheduled_email_service.cancel(db, site.user_id, planned_follow_up.id)
+            db.commit()
+        return reopened_sites
 
     async def refuse_a_missing_mailbox(self, db: Session, site: SiteCareSite, settings: OwnerSettings) -> None:
         """

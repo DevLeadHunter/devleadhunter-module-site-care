@@ -199,6 +199,7 @@ def background_sessions(engine: Engine, monkeypatch: pytest.MonkeyPatch) -> None
     monkeypatch.setattr(watch_service_module, "SessionLocal", session_factory)
     monkeypatch.setattr(site_email_drafts_module, "SessionLocal", session_factory)
     monkeypatch.setattr(case_screenshots_module, "SessionLocal", session_factory)
+    monkeypatch.setattr(send_service_module, "SessionLocal", session_factory)
 
 
 @pytest.fixture

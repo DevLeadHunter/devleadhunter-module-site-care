@@ -417,7 +417,11 @@ class SiteViews:
 
     @staticmethod
     def _mails(db: Session, site: SiteCareSite, contacted: ContactedSite) -> list[SheetMail]:
-        """The emails of a site as they left or as they wait for their time: the first one, then its follow-up."""
+        """
+        The emails of a site as they left or as they wait for their time: the first one, then its follow-up.
+
+        A first email planned again after its address refused the one sent shows in its place.
+        """
         recipient: str = site.email or ""
         mails: list[SheetMail] = []
         sent_by_kind: dict[str, SiteCareSentMessage] = {
@@ -433,7 +437,7 @@ class SiteViews:
             (FOLLOW_UP, "Relance", contacted.follow_up_log, contacted.planned_follow_up),
         ):
             sent: SiteCareSentMessage | None = sent_by_kind.get(kind)
-            if sent is not None:
+            if sent is not None and planned is None:
                 body: str = sent.body_text or (html_to_text(log.body_html) if log is not None else "")
                 mails.append(
                     SheetMail(

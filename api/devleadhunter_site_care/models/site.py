@@ -32,7 +32,7 @@ class SiteCareSite(Base):
         email: The address a message goes to.
         email_source: Where the address comes from: ``listing``, ``site``, ``facebook``, ``search`` or ``manual``.
         refused_emails: The addresses whose mail server called the mailbox unknown when a first message was about to
-            leave: none is taken again for the site.
+            leave, or that refused one sent: none is taken again for the site.
         status: Where the site stands after its check.
         lead_point: The point that leads its sheet.
         lead_rank: How pressing that point is, the most pressing first in the list (999 without one).
@@ -50,7 +50,7 @@ class SiteCareSite(Base):
         email_draft: The first email the AI wrote for the site, as the owner left it, kept until it leaves.
         told_point_lost_at: When a check last took off the sheet a point it told, None when none did: an email
             written before then may tell what the site no longer shows.
-        written_at: When the first message left.
+        written_at: When the first message left, None again once its address refused it.
         first_message_page: The page prepared for its owner as it stood when the first message left: the link of
             that message keeps showing it, whatever a later check finds. It is read again as a public page each
             time, so a field added to that page later needs a default.

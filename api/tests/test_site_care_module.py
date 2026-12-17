@@ -18,6 +18,7 @@ from sqlalchemy.orm import Session
 from core.clock import naive_utc_now
 from core.product_modules.contract import ENTRY_POINT_GROUP, ModuleEmailRefusal
 from core.product_modules.notification_detail import ProspectEmailBrief, WrittenProspectEmail
+from enums.email_status import EmailStatus
 from enums.prospect_search import CandidateRejectReason, CandidateStatus
 from enums.scheduled_email_status import ScheduledEmailStatus
 from migrations.run_migrations import _all_migrations
@@ -364,6 +365,261 @@ class TestSheet:
 
         assert again.status_code == 409 and again.json()["detail"].startswith("Déjà écrit le")
         assert len(sender_configured) == 1
+
+    @pytest.fixture
+    def bounces_told(self, monkeypatch: pytest.MonkeyPatch) -> list[dict[str, Any]]:
+        """What the check of the bounces hands to the core's notifications, instead of a real push."""
+        from services.notification_service import NotificationService
+
+        told: list[dict[str, Any]] = []
+
+        async def notify(_self: NotificationService, **notification: Any) -> None:
+            told.append(notification)
+
+        monkeypatch.setattr(NotificationService, "notify_module_event", notify)
+        return told
+
+    @staticmethod
+    def _bounce_last_email(db: Session, site_id: int, **columns: Any) -> SiteCareSite:
+        """The site, its last email refused by its address as the core records it, a minute ago unless told."""
+        site = db.get(SiteCareSite, site_id)
+        db.refresh(site)
+        log = db.get(EmailLog, site.last_email_log_id)
+        bounce: dict[str, Any] = {
+            "status": EmailStatus.BOUNCED.value,
+            "bounced_at": naive_utc_now() - timedelta(minutes=1),
+        }
+        for column, value in (bounce | columns).items():
+            setattr(log, column, value)
+        db.commit()
+        return site
+
+    @staticmethod
+    def _reopen_bounced_sites() -> int:
+        """One check of the sites whose first message bounced."""
+        return asyncio.run(SendService().reopen_sites_whose_first_message_bounced())
+
+    def test_a_first_message_its_address_refused_does_not_count_as_written(
+        self,
+        client: TestClient,
+        auth_headers: dict[str, str],
+        db: Session,
+        site_to_write: dict[str, Any],
+        sender_configured: list[dict[str, Any]],
+        bounces_told: list[dict[str, Any]],
+    ) -> None:
+        client.post(f"{_SITES}/{site_to_write['id']}/send", json={}, headers=auth_headers)
+        site = self._bounce_last_email(db, site_to_write["id"])
+        bounced_log_id: int = site.last_email_log_id
+
+        reopened_count = self._reopen_bounced_sites()
+        db.refresh(site)
+        given_back = (site.written_at, site.email, site.refused_emails)
+        sheet = client.get(f"{_SITES}/{site.id}", headers=auth_headers).json()
+        client.patch(f"{_SITES}/{site.id}", json={"email": "accueil@jardins-guillot.test"}, headers=auth_headers)
+        sent_again = client.post(f"{_SITES}/{site.id}/send", json={}, headers=auth_headers)
+
+        assert reopened_count == 1
+        assert given_back == (None, None, ["contact@jardins-guillot.test"])
+        assert (sheet["tab"], sheet["stage"]) == ("no_email", "other")
+        assert [(told["title"], told["url"], told["tag"], told["payload"]) for told in bounces_told] == [
+            (
+                "Jardins Guillot",
+                f"/dashboard/site-care/sites/{site.id}",
+                f"email-{bounced_log_id}",
+                {"kind": "bounced", "site_id": site.id},
+            )
+        ]
+        assert sent_again.status_code == 200, sent_again.text
+        assert [payload["to_email"] for payload in sender_configured] == [
+            "contact@jardins-guillot.test",
+            "accueil@jardins-guillot.test",
+        ]
+        assert self._reopen_bounced_sites() == 0
+
+    def test_a_delivery_seen_before_the_bounce_does_not_keep_the_site_written(
+        self,
+        client: TestClient,
+        auth_headers: dict[str, str],
+        db: Session,
+        site_to_write: dict[str, Any],
+        sender_configured: list[dict[str, Any]],
+        bounces_told: list[dict[str, Any]],
+    ) -> None:
+        client.post(f"{_SITES}/{site_to_write['id']}/send", json={}, headers=auth_headers)
+        self._bounce_last_email(db, site_to_write["id"], delivered_at=naive_utc_now() - timedelta(minutes=2))
+
+        assert self._reopen_bounced_sites() == 1
+
+    def test_an_old_bounce_gives_the_site_back_without_telling_it(
+        self,
+        client: TestClient,
+        auth_headers: dict[str, str],
+        db: Session,
+        site_to_write: dict[str, Any],
+        sender_configured: list[dict[str, Any]],
+        bounces_told: list[dict[str, Any]],
+    ) -> None:
+        client.post(f"{_SITES}/{site_to_write['id']}/send", json={}, headers=auth_headers)
+        self._bounce_last_email(db, site_to_write["id"], bounced_at=naive_utc_now() - timedelta(days=2))
+
+        assert self._reopen_bounced_sites() == 1
+        assert bounces_told == []
+
+    def test_an_address_typed_in_place_of_the_refused_one_stays_when_the_site_is_given_back(
+        self,
+        client: TestClient,
+        auth_headers: dict[str, str],
+        db: Session,
+        site_to_write: dict[str, Any],
+        sender_configured: list[dict[str, Any]],
+        bounces_told: list[dict[str, Any]],
+    ) -> None:
+        client.post(f"{_SITES}/{site_to_write['id']}/send", json={}, headers=auth_headers)
+        client.patch(
+            f"{_SITES}/{site_to_write['id']}", json={"email": "accueil@jardins-guillot.test"}, headers=auth_headers
+        )
+        site = self._bounce_last_email(db, site_to_write["id"])
+
+        self._reopen_bounced_sites()
+        db.refresh(site)
+
+        assert (site.written_at, site.email, site.email_source, site.refused_emails) == (
+            None,
+            "accueil@jardins-guillot.test",
+            "manual",
+            ["contact@jardins-guillot.test"],
+        )
+
+    def test_the_follow_up_planned_and_the_openings_of_the_page_go_with_the_refused_message(
+        self,
+        client: TestClient,
+        auth_headers: dict[str, str],
+        db: Session,
+        site_to_write: dict[str, Any],
+        sender_configured: list[dict[str, Any]],
+        bounces_told: list[dict[str, Any]],
+    ) -> None:
+        client.post(f"{_SITES}/{site_to_write['id']}/send", json={}, headers=auth_headers)
+        client.post(
+            f"{_SITES}/{site_to_write['id']}/follow-up/send",
+            json={
+                "subject": "Re : La version de PHP de votre site",
+                "body": "Bonjour,\n\nJe reviens vers vous.",
+                "send_at": (naive_utc_now() + timedelta(days=3)).isoformat(),
+            },
+            headers=auth_headers,
+        )
+        site = self._bounce_last_email(db, site_to_write["id"])
+        site.page_opened_at = site.page_last_opened_at = naive_utc_now() - timedelta(minutes=5)
+        site.page_open_count = 2
+        db.commit()
+        kept_page_before = site.first_message_page is not None
+
+        self._reopen_bounced_sites()
+        db.refresh(site)
+        planned_follow_up = db.execute(select(ScheduledEmail)).scalar_one()
+
+        assert kept_page_before
+        assert (site.page_opened_at, site.page_last_opened_at, site.page_open_count, site.first_message_page) == (
+            None,
+            None,
+            0,
+            None,
+        )
+        assert planned_follow_up.status == ScheduledEmailStatus.CANCELLED.value
+
+    def test_a_site_followed_up_after_its_first_message_bounced_stays_written(
+        self,
+        client: TestClient,
+        auth_headers: dict[str, str],
+        db: Session,
+        site_to_write: dict[str, Any],
+        sender_configured: list[dict[str, Any]],
+        bounces_told: list[dict[str, Any]],
+    ) -> None:
+        client.post(f"{_SITES}/{site_to_write['id']}/send", json={}, headers=auth_headers)
+        site = self._bounce_last_email(db, site_to_write["id"])
+        client.post(
+            f"{_SITES}/{site.id}/follow-up/send",
+            json={"subject": "Re : La version de PHP de votre site", "body": "Bonjour,\n\nJe reviens vers vous."},
+            headers=auth_headers,
+        )
+
+        reopened_count = self._reopen_bounced_sites()
+        db.refresh(site)
+
+        assert len(sender_configured) == 2
+        assert (reopened_count, site.email) == (0, "contact@jardins-guillot.test")
+        assert site.written_at is not None
+
+    def test_a_first_message_answered_after_its_bounce_stays_written(
+        self,
+        client: TestClient,
+        auth_headers: dict[str, str],
+        db: Session,
+        site_to_write: dict[str, Any],
+        sender_configured: list[dict[str, Any]],
+        bounces_told: list[dict[str, Any]],
+    ) -> None:
+        client.post(f"{_SITES}/{site_to_write['id']}/send", json={}, headers=auth_headers)
+        site = self._bounce_last_email(db, site_to_write["id"], status=EmailStatus.REPLIED.value)
+
+        reopened_count = self._reopen_bounced_sites()
+        db.refresh(site)
+
+        assert (reopened_count, site.email) == (0, "contact@jardins-guillot.test")
+        assert site.written_at is not None
+
+    def test_a_site_whose_follow_up_bounced_after_its_first_message_arrived_stays_written(
+        self,
+        client: TestClient,
+        auth_headers: dict[str, str],
+        db: Session,
+        site_to_write: dict[str, Any],
+        sender_configured: list[dict[str, Any]],
+        bounces_told: list[dict[str, Any]],
+    ) -> None:
+        client.post(f"{_SITES}/{site_to_write['id']}/send", json={}, headers=auth_headers)
+        self._bounce_last_email(db, site_to_write["id"], status=EmailStatus.DELIVERED.value, bounced_at=None)
+        client.post(
+            f"{_SITES}/{site_to_write['id']}/follow-up/send",
+            json={"subject": "Re : La version de PHP de votre site", "body": "Bonjour,\n\nJe reviens vers vous."},
+            headers=auth_headers,
+        )
+        site = self._bounce_last_email(db, site_to_write["id"])
+
+        reopened_count = self._reopen_bounced_sites()
+        db.refresh(site)
+
+        assert len(sender_configured) == 2
+        assert (reopened_count, site.email) == (0, "contact@jardins-guillot.test")
+        assert site.written_at is not None
+
+    def test_a_first_email_planned_again_after_a_bounce_shows_on_the_sheet_in_place_of_the_one_refused(
+        self,
+        client: TestClient,
+        auth_headers: dict[str, str],
+        db: Session,
+        site_to_write: dict[str, Any],
+        sender_configured: list[dict[str, Any]],
+        bounces_told: list[dict[str, Any]],
+    ) -> None:
+        client.post(f"{_SITES}/{site_to_write['id']}/send", json={}, headers=auth_headers)
+        site = self._bounce_last_email(db, site_to_write["id"])
+        self._reopen_bounced_sites()
+        client.patch(f"{_SITES}/{site.id}", json={"email": "accueil@jardins-guillot.test"}, headers=auth_headers)
+        send_at: str = (naive_utc_now() + timedelta(hours=9)).isoformat()
+
+        planned = client.post(
+            f"{_SITES}/{site.id}/send",
+            json={"subject": "Objet relu", "body": "Bonjour,\n\nTexte.", "send_at": send_at},
+            headers=auth_headers,
+        ).json()
+
+        assert [(mail["recipient_email"], mail["subject"]) for mail in planned["mails"]] == [
+            ("accueil@jardins-guillot.test", "Objet relu")
+        ]
 
     def test_an_address_on_a_domain_without_a_mail_server_is_not_written_to(
         self, client: TestClient, auth_headers: dict[str, str], db: Session, site_to_write: dict[str, Any]

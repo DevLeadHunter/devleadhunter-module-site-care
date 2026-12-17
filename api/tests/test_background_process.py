@@ -229,6 +229,7 @@ class TestWorker:
         monkeypatch.setattr(worker_module.night_search_service, "launch_due_searches", lambda: [])
         monkeypatch.setattr(worker_module.night_search_service, "stop_searches_at_dawn", lambda: 0)
         monkeypatch.setattr(worker_module.night_search_service, "announce_finished_searches", announce_nothing)
+        monkeypatch.setattr(worker_module.send_service, "reopen_sites_whose_first_message_bounced", announce_nothing)
         monkeypatch.setattr(worker_module.background_work, "is_waiting", lambda: is_work_waiting)
         return SiteCareWorker(processes.keeper())
 
@@ -245,6 +246,23 @@ class TestWorker:
 
         assert not asyncio.run(worker.run_once())
         assert processes.started == []
+
+    def test_each_check_gives_back_the_sites_whose_first_message_bounced(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        processes = StartedProcesses()
+        worker = self._worker(monkeypatch, processes, is_work_waiting=False)
+        checks: list[str] = []
+
+        async def reopen_bounced_sites() -> int:
+            checks.append("bounces")
+            return 0
+
+        monkeypatch.setattr(
+            worker_module.send_service, "reopen_sites_whose_first_message_bounced", reopen_bounced_sites
+        )
+
+        asyncio.run(worker.run_once())
+
+        assert checks == ["bounces"]
 
     def test_a_check_that_fails_is_logged_and_the_loop_goes_on(self, monkeypatch: pytest.MonkeyPatch) -> None:
         processes = StartedProcesses()

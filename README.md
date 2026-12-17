@@ -186,7 +186,8 @@ recherche sur Internet ». Ces lectures passent par Bright Data ; sans sa clé, 
 
 Avant qu'un premier mail parte ou soit programmé, le serveur de mail de l'adresse est interrogé (`mailbox_check.py`,
 sans rien envoyer) : s'il répond que la boîte n'existe pas, le mail est refusé avec sa raison. Un serveur qui ne
-répond rien de sûr laisse partir le mail.
+répond rien de sûr laisse partir le mail. Un premier mail que son adresse refuse ensuite (rebond) ne compte pas comme
+écrit : l'adresse est écartée pour de bon, et une notification mène à la fiche du site, qui attend une autre adresse.
 
 ## Contenu
 
