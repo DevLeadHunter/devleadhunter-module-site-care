@@ -516,7 +516,25 @@ class HomePageFacts:
     """Reads the facts of a home page out of its HTML."""
 
     PUBLIC_MAILBOX_DOMAINS: ClassVar[frozenset[str]] = GENERIC_EMAIL_PROVIDERS | frozenset(
-        {"aol.fr", "libertysurf.fr", "aliceadsl.fr", "club-internet.fr"}
+        {
+            "aol.fr",
+            "libertysurf.fr",
+            "aliceadsl.fr",
+            "club-internet.fr",
+            "cegetel.net",
+            "nordnet.fr",
+            "noos.fr",
+            "9online.fr",
+            "mac.com",
+            "outlook.be",
+            "live.be",
+            "yahoo.be",
+            "belgacom.net",
+            "scarlet.be",
+            "hotmail.ch",
+            "netplus.ch",
+            "vtxnet.ch",
+        }
     )
     # Technical marks only (a path, a script host, a generator): a page that merely talks about a tool is not built with it.
     CMS_MARKERS: ClassVar[tuple[tuple[str, tuple[str, ...]], ...]] = (

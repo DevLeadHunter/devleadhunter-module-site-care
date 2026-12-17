@@ -4,7 +4,7 @@ Finds the email address of a business away from its site, when its own pages giv
 The Facebook page the site links to comes first: a business writes its address there. Then the searches the core
 runs for a prospect: the business's Facebook page, a wider search whose addresses a judge gives to the business or
 not, its phone number in directories. An address whose domain receives no mail is left out, and so is an address a
-search finds on someone else's domain: the agency that built the site, or its press office, is cited next to its name.
+search finds on someone else's domain: the agency that built the site, or a press agency, is cited next to its name.
 """
 
 from __future__ import annotations
@@ -302,7 +302,7 @@ class EmailAwayFromSiteFinder:
     def _belongs_to_a_third_party(email: str, business: BusinessLookedFor, facts: CandidateFacts) -> bool:
         """
         Whether an address is neither on the site's domain, nor on a public mailbox, nor named after the business:
-        the agency that built the site and its press office sign their own pages next to its name.
+        the agency that built the site, or a press agency, writes its own address on pages that name the business.
         """
         return (
             bool(BusinessEmail.unexplained_domains([email], business.host))
