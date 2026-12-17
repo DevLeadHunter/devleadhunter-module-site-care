@@ -162,7 +162,9 @@ Un site prend l'adresse que sa page d'accueil montre. Quand elle n'en montre pas
 d'accueil, puis les pages qu'elle nomme par leur adresse ou par les mots du lien (deux pages de contact, deux pages
 de mentions légales, puis deux pages parmi la politique de confidentialité et les conditions générales),
 puis les adresses que ces pages ont d'habitude (`/contact`, `/mentions-legales`…). Des pages publiques seulement, lues
-l'une après l'autre, une minute au plus par site.
+l'une après l'autre, une minute au plus par site. La boîte du recrutement (« rh@… », « recrutement@… ») passe après
+toute autre adresse du domaine du site, et un site gardé par une recherche dont l'accueil ne montre qu'elle voit tout
+de même ses pages lues.
 
 Une adresse est lue même quand le site l'écrit pour échapper aux robots : « contact [at] domaine.fr », caractères
 codés, protection de Cloudflare, script qui l'écrit à l'affichage, données structurées de la page.

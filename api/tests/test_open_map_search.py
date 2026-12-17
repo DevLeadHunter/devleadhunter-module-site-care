@@ -320,6 +320,25 @@ class TestOpenMapSearch:
 
         assert (site["business_name"], site["email"]) == ("Plomberie Guillot", "contact@plomberie-guillot.test")
 
+    def test_a_kept_site_whose_home_page_shows_only_the_mailbox_of_those_who_hire_takes_the_one_of_its_pages(
+        self,
+        client: TestClient,
+        auth_headers: dict[str, str],
+        open_map_answers: dict[str, str],
+        readings: dict[str, SiteReading],
+        emails_found_on_sites: dict[str, str],
+    ) -> None:
+        open_map_answers["35"] = _answer(_plumber("Plomberie Guillot", "plomberie-guillot.test"))
+        readings["plomberie-guillot.test"] = reading_of(
+            "plomberie-guillot.test", powered_by="PHP/7.4.33", emails=["rh@plomberie-guillot.test"]
+        )
+        emails_found_on_sites["plomberie-guillot.test"] = "contact@plomberie-guillot.test"
+
+        _run_search(client, auth_headers, departments=["35"], keep_rule="security", count=50)
+        [site] = client.get(f"{_SITES}?tab=all", headers=auth_headers).json()["sites"]
+
+        assert site["email"] == "contact@plomberie-guillot.test"
+
     def test_a_public_mailbox_shown_where_a_site_now_leads_under_another_name_is_not_taken(
         self,
         client: TestClient,

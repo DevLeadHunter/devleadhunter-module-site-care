@@ -104,6 +104,12 @@ class BusinessEmail:
     _DATA_PROTECTION_MAILBOXES: ClassVar[frozenset[str]] = frozenset(
         {"cil", "cnil", "dpd", "dpo", "gdpr", "privacy", "rgpd", "vieprivee"}
     )
+    _JOB_APPLICATION_MAILBOX_WORDS: ClassVar[frozenset[str]] = frozenset(
+        {"alternance", "career", "careers", "cv", "drh", "emploi", "emplois", "hr", "job", "jobs", "rh", "stagiaire",
+         "stagiaires"}
+    )  # fmt: skip
+    _JOB_APPLICATION_MAILBOX_STEMS: ClassVar[tuple[str, ...]] = ("candidat", "humaines", "recrut", "recruit")
+    _MAILBOX_WORD_SEPARATOR: ClassVar[re.Pattern[str]] = re.compile(r"[._+\-\d]+")
     # « club.asso.fr »: the label before such an ending is shared by many sites, it names none of them.
     _SHARED_ENDING_LABELS: ClassVar[frozenset[str]] = frozenset(
         {"co", "com", "asso", "gouv", "tm", "nom", "org", "net"}
@@ -123,9 +129,10 @@ class BusinessEmail:
                 site's name is taken there.
 
         Returns:
-            An address on the site's own domain first, then one on a domain of the same name, else one on a public
-            mailbox; never a third party's (the agency that built the site signs its pages too), nor an example
-            left in a form (« info@gmail.com »), nor the mailbox of a data protection officer (« dpo@… »).
+            An address on the site's own domain first, then one on a domain of the same name (the mailbox of those
+            who hire last on each), else the first one met on a public mailbox; never a third party's (the agency
+            that built the site signs its pages too), nor an example left in a form (« info@gmail.com »), nor the
+            mailbox of a data protection officer (« dpo@… »).
         """
         site_domain: str = SiteAddress.mail_domain_of(host)
         same_name: list[str] = [email for email in emails if cls.has_same_name(cls._domain_of(email), site_domain)]
@@ -155,10 +162,27 @@ class BusinessEmail:
             domain: The domain.
 
         Returns:
-            Its « contact », « info » or « accueil » mailbox first, else the first one met that is not the data
-            protection officer's; None when it has none.
+            Its « contact », « info » or « accueil » mailbox first, else the first one met, the mailbox of those who
+            hire last and never the data protection officer's; None when it has none.
         """
         return cls._preferred([email for email in emails if cls._domain_of(email) == domain])
+
+    @classmethod
+    def is_for_job_applications(cls, email: str) -> bool:
+        """
+        Whether an address is the mailbox of those who hire.
+
+        Args:
+            email: The address.
+
+        Returns:
+            True for « recrutement@… », « rh2@… » or « ressourceshumaines@… »: a word of its mailbox, or a part
+            of one such as « recrut », says so.
+        """
+        mailbox: str = cls._mailbox_of(email)
+        return any(stem in mailbox for stem in cls._JOB_APPLICATION_MAILBOX_STEMS) or any(
+            word in cls._JOB_APPLICATION_MAILBOX_WORDS for word in cls._MAILBOX_WORD_SEPARATOR.split(mailbox)
+        )
 
     @classmethod
     def unexplained_domains(cls, emails: list[str], host: str) -> list[str]:
@@ -209,9 +233,10 @@ class BusinessEmail:
     @classmethod
     def _preferred(cls, emails: list[str]) -> str | None:
         """The mailbox a business reads first among its own addresses, None when it has none to write to."""
-        read_by_the_business: list[str] = [
-            email for email in emails if cls._mailbox_of(email) not in cls._DATA_PROTECTION_MAILBOXES
-        ]
+        read_by_the_business: list[str] = sorted(
+            (email for email in emails if cls._mailbox_of(email) not in cls._DATA_PROTECTION_MAILBOXES),
+            key=cls.is_for_job_applications,
+        )
         return next(
             (email for email in read_by_the_business if cls._mailbox_of(email) in cls._PREFERRED_MAILBOXES),
             read_by_the_business[0] if read_by_the_business else None,
@@ -316,24 +341,31 @@ class SiteEmailFinder:
             refused_emails: The addresses the business's mail server called unknown, passed over too.
 
         Returns:
-            The address, None when the site gives none that is the business's own or takes too long.
+            The address, None when the site gives none that is the business's own or takes too long; the mailbox
+            of those who hire when it is all that was found in time.
         """
+        job_mailboxes_found: list[str] = []
         try:
             async with asyncio.timeout(self._SECONDS_PER_SITE):
-                return await self._find(website, reading, refused_emails)
+                return await self._find(website, reading, refused_emails, job_mailboxes_found)
         except TimeoutError:
             logger.info("[SiteCare] the email search of %s took too long", website)
         except Exception as error:
             logger.warning("[SiteCare] the email search of %s failed: %s", website, error)
-        return None
+        return job_mailboxes_found[-1] if job_mailboxes_found else None
 
-    async def _find(self, website: str, reading: SiteReading, refused_emails: Collection[str]) -> str | None:
+    async def _find(
+        self, website: str, reading: SiteReading, refused_emails: Collection[str], job_mailboxes_found: list[str]
+    ) -> str | None:
         """
         Read the home page, then the pages it links to, then the usual ones, and stop once the business's address shows.
 
         The linked pages are all read before choosing, so that the site's own address on its legal page wins over a
-        public mailbox on its contact page. An address on a domain that receives no mail is passed over: an old one
-        often stays on a page after its domain is gone.
+        public mailbox on its contact page. The mailbox of those who hire does not stop the search: the pages go on
+        being read, and it is kept only when they show no other address :meth:`BusinessEmail.among` prefers; each time
+        it is chosen, it is noted in ``job_mailboxes_found`` for the caller to fall back on when time runs out. An
+        address on a domain that receives no mail is passed over: an old one often stays on a page after its domain is
+        gone.
         """
         host: str = SiteAddress.host_of(website)
         home_page: tuple[str, str] | None = await self._reader.read_home_page_html(website)
@@ -348,6 +380,7 @@ class SiteEmailFinder:
             ContactPageLinks.of(home_html, home_url, host),
             *([urljoin(home_url, path)] for path in self._USUAL_PAGE_PATHS),
         ]
+        found: str | None = None
         for urls in pages_read_before_each_choice:
             for url in urls:
                 emails += await self._emails_of_page(url, read_pages)
@@ -357,10 +390,12 @@ class SiteEmailFinder:
                 for email in emails
                 if email not in refused_emails and await self._domain_check.receives_mail(email)
             ]
-            found: str | None = BusinessEmail.among(emails, host, host_on_another_domain)
-            if found is not None:
+            found = BusinessEmail.among(emails, host, host_on_another_domain)
+            if found is not None and not BusinessEmail.is_for_job_applications(found):
                 return found
-        return await self._email_on_a_domain_leading_to_the_site(emails, host)
+            if found is not None:
+                job_mailboxes_found.append(found)
+        return found or await self._email_on_a_domain_leading_to_the_site(emails, host)
 
     async def _emails_of_page(self, url: str, read_pages: set[str]) -> list[str]:
         """The addresses of one more page of the site, none for a page already read or that does not answer."""

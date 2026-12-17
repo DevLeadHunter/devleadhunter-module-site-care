@@ -127,7 +127,8 @@ class CheckedSite:
         check: What the reading says.
         is_kept: Whether the search keeps the site.
         city: Its town, named from where it is when the source gave none.
-        found_email: The business's address found on the pages of its site, looked for when nothing else gave one.
+        found_email: The business's address found on the pages of its site, looked for when its source gave none and
+            its home page none but the mailbox of those who hire.
     """
 
     site: SiteToRead
@@ -495,11 +496,16 @@ class SearchService:
 
     @classmethod
     def _lacks_an_email(cls, site: SiteToRead, reading: SiteReading) -> bool:
-        """Whether neither a business's source nor its home page gave an address, on a site whose pages can be read."""
+        """
+        Whether the business's source gave no address and its home page none other than the mailbox of those who hire,
+        on a site whose pages can be read.
+        """
         shown_email: str | None = BusinessEmail.among(
             reading.emails_that_can_be_written_to, site.host, reading.host_on_another_domain
         )
-        has_an_email: bool = cls._source_email(site, reading) is not None or shown_email is not None
+        has_an_email: bool = cls._source_email(site, reading) is not None or (
+            shown_email is not None and not BusinessEmail.is_for_job_applications(shown_email)
+        )
         return not has_an_email and reading.was_read
 
     @staticmethod
@@ -541,8 +547,8 @@ class SearchService:
                 continue
             site: SiteCareSite = self._new_site(search, checked_site)
             db.add(site)
-            site_service.apply_check(db, site, checked_site.reading, checked_site.check)
             site_service.store_found_email(site, checked_site.found_email)
+            site_service.apply_check(db, site, checked_site.reading, checked_site.check)
             search.imported_count += 1
         if search.imported_count >= search.requested_count:
             search.status = "completed"

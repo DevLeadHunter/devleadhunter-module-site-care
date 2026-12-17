@@ -185,6 +185,37 @@ class TestBusinessEmail:
             "alice@jardins-guillot.test"
         )
 
+    def test_the_mailbox_of_those_who_hire_comes_after_any_other_of_the_site_s_domain(self) -> None:
+        emails = ["service-recrutement@jardins-guillot.test", "alice@jardins-guillot.test"]
+
+        assert BusinessEmail.among(emails, _HOST) == "alice@jardins-guillot.test"
+        assert BusinessEmail.among(emails[:1], _HOST) == "service-recrutement@jardins-guillot.test"
+
+    def test_a_public_mailbox_met_first_is_kept_whatever_its_name_says(self) -> None:
+        emails = ["rh.renovation@gmail.com", "marie.webdesign@gmail.com"]
+
+        assert BusinessEmail.among(emails, _HOST) == "rh.renovation@gmail.com"
+
+    @pytest.mark.parametrize(
+        ("email", "is_for_job_applications"),
+        [
+            ("recrutement35@jardins-guillot.test", True),
+            ("candidatures.rennes@jardins-guillot.test", True),
+            ("ressourceshumaines@jardins-guillot.test", True),
+            ("rh2@jardins-guillot.test", True),
+            ("cv@jardins-guillot.test", True),
+            ("contact@jardins-guillot.test", False),
+            ("rhum.arrange@jardins-guillot.test", False),
+            ("stages-danse@jardins-guillot.test", False),
+            ("carriere@jardins-guillot.test", False),
+            ("talents.coiffure@jardins-guillot.test", False),
+        ],
+    )
+    def test_the_mailbox_of_those_who_hire_is_told_by_its_words(
+        self, email: str, is_for_job_applications: bool
+    ) -> None:
+        assert BusinessEmail.is_for_job_applications(email) is is_for_job_applications
+
     def test_where_a_site_leads_under_another_name_only_an_address_named_after_it_is_taken(self) -> None:
         emails = ["une.autre.agence@orange.fr"]
 
@@ -272,6 +303,42 @@ class TestSiteEmailFinder:
 
         assert _found(reader) == _ADDRESS
         assert reader.asked_pages == [_HOME_URL, f"{_HOME_URL}contact", f"{_HOME_URL}mentions-legales"]
+
+    @pytest.mark.parametrize(
+        ("legal_page", "expected_address"),
+        [
+            pytest.param(
+                "<p>communication@jardins-guillot.test</p>", "communication@jardins-guillot.test", id="another"
+            ),
+            pytest.param("<p>Éditeur : Jardins Guillot</p>", "rh@jardins-guillot.test", id="none other"),
+        ],
+    )
+    def test_the_mailbox_of_those_who_hire_is_taken_only_once_the_pages_show_no_other(
+        self, legal_page: str, expected_address: str
+    ) -> None:
+        reader = PagesServedFromMemory(
+            {
+                _HOME_URL: '<p>rh@jardins-guillot.test</p><a href="/mentions-legales">Mentions légales</a>',
+                f"{_HOME_URL}mentions-legales": legal_page,
+            }
+        )
+
+        assert _found(reader) == expected_address
+
+    def test_the_mailbox_of_those_who_hire_found_before_the_time_runs_out_is_kept(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        class SlowPages(PagesServedFromMemory):
+            async def read_page_html(self, url: str) -> str | None:
+                await asyncio.sleep(1)
+                return await super().read_page_html(url)
+
+        monkeypatch.setattr(SiteEmailFinder, "_SECONDS_PER_SITE", 0.05)
+        reader = SlowPages(
+            {_HOME_URL: '<p>rh@jardins-guillot.test</p><a href="/mentions-legales">Mentions légales</a>'}
+        )
+
+        assert _found(reader) == "rh@jardins-guillot.test"
 
     def test_the_usual_pages_are_tried_when_the_home_page_links_to_none(self) -> None:
         reader = PagesServedFromMemory(
