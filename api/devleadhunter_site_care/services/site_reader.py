@@ -669,7 +669,7 @@ class HomePageFacts:
     _OTHER_ALPHABET: ClassVar[re.Pattern[str]] = re.compile(
         r"[\u0400-\u04ff\u0e00-\u0e7f\u3040-\u30ff\u4e00-\u9fff\uac00-\ud7af]"
     )
-    _EMAIL_ADDRESS: ClassVar[str] = r"[A-Za-z0-9._%+\-]+@[A-Za-z0-9.\-]+\.[A-Za-z]{2,}"
+    _EMAIL_ADDRESS: ClassVar[str] = r"(?<![A-Za-z0-9._%+\-])[A-Za-z0-9._%+\-]+@[A-Za-z0-9.\-]+\.[A-Za-z]{2,}"
     _IGNORED_EMAIL_MARKS: ClassVar[tuple[str, ...]] = ("sentry", "wixpress", "example", "domaine.", "votre-", "nom@")
     _IMAGE_SUFFIXES: ClassVar[tuple[str, ...]] = (".png", ".jpg", ".jpeg", ".webp", ".gif", ".svg")
     _EMAILS_KEPT_WITH_A_READING: ClassVar[int] = 6
