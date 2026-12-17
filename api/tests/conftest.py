@@ -113,8 +113,8 @@ def proof_photographs(monkeypatch: pytest.MonkeyPatch) -> dict[str, Any]:
     Returns:
         ``photograph``: what the core hands when the proof of a case is asked for on the spot (a test sets it to None
         for a photograph that cannot be taken); ``asked``: the cases it was asked for on the spot; ``started``: the
-        cases whose photographs were started in the background; ``copied``: the photographs of the bucket
-        (``bucket.example``) copied for a page to keep.
+        cases whose photographs were started in the background; ``pages``: the page of the site photographed for each
+        of them; ``copied``: the photographs of the bucket (``bucket.example``) copied for a page to keep.
     """
     photographs: dict[str, Any] = {
         "photograph": NotificationProblemPhotograph(
@@ -122,6 +122,7 @@ def proof_photographs(monkeypatch: pytest.MonkeyPatch) -> dict[str, Any]:
         ),
         "asked": [],
         "started": [],
+        "pages": [],
         "copied": [],
     }
 
@@ -129,11 +130,13 @@ def proof_photographs(monkeypatch: pytest.MonkeyPatch) -> dict[str, Any]:
         _self: CaseScreenshotsService, _db: Session, **case: Any
     ) -> NotificationProblemPhotograph | None:
         photographs["asked"].append(case["case_key"])
+        photographs["pages"].append(case["website_url"])
         photograph: NotificationProblemPhotograph | None = photographs["photograph"]
         return replace(photograph, label=case["problem_view"].label) if photograph is not None else None
 
     async def page_screenshots(_self: CaseScreenshotsService, _db: Session, **case: Any) -> NotificationScreenshotsOut:
         photographs["started"].append(case["case_key"])
+        photographs["pages"].append(case["website_url"])
         return NotificationScreenshotsOut(status="pending")
 
     def copy_public_object(url: str, key: str) -> str:

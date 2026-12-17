@@ -749,6 +749,41 @@ class TestEmailsReadAgainInTheAssistant:
         assert screenshots.json()["status"] == "pending"
         assert photographed == [(f"site-{site_id}", "Ce qui est caché dans la page d’accueil")]
 
+    def test_the_sheet_and_its_proof_photograph_a_post_a_hack_published_in_place_of_the_home_page(
+        self,
+        client: TestClient,
+        auth_headers: dict[str, str],
+        db: Session,
+        owner: User,
+        core_search: ProspectSearch,
+        readings: dict[str, SiteReading],
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        photographed_pages: list[str] = []
+
+        async def page_screenshots(_self: Any, _db: Session, **case: Any) -> NotificationScreenshotsOut:
+            photographed_pages.append(case["website_url"])
+            return NotificationScreenshotsOut(status="pending")
+
+        monkeypatch.setattr(CaseScreenshotsService, "page_screenshots", page_screenshots)
+        _candidate(db, owner, core_search, "Bellanger Électricité", "bellanger-electricite.test")
+        readings["bellanger-electricite.test"] = reading_of(
+            "bellanger-electricite.test",
+            hack_signs=[
+                HackSign(
+                    kind=HackSignKind.SPAM_POSTS.value,
+                    details=["« Best Online Casinos » → https://bellanger-electricite.test/best-casinos/"],
+                )
+            ],
+        )
+        _run_search(client, auth_headers, trades=[], country="FR", cities=[], count=10)
+        site_id: int = client.get(_SITES, headers=auth_headers).json()["sites"][0]["id"]
+
+        client.get(f"{_SITES}/{site_id}/screenshots", headers=auth_headers)
+        client.get(f"{_SITES}/{site_id}/proof", headers=auth_headers)
+
+        assert photographed_pages == ["https://bellanger-electricite.test/best-casinos/"] * 2
+
     def test_an_email_read_again_leaves_as_it_was_kept(
         self,
         client: TestClient,

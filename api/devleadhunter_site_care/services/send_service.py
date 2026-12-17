@@ -253,7 +253,7 @@ class SendService:
                 user_id=site.user_id,
                 module_key=MODULE_KEY,
                 case_key=SiteEvidence.case_key(site),
-                website_url=site.website,
+                website_url=SiteEvidence.page_to_photograph(site, problem_view),
                 problem_view=problem_view,
             )
         except Exception:
@@ -329,7 +329,7 @@ class SendService:
             user_id=site.user_id,
             module_key=MODULE_KEY,
             case_key=SiteEvidence.case_key(site),
-            website_url=site.website,
+            website_url=SiteEvidence.page_to_photograph(site, problem_view),
             problem_view=problem_view,
             patience=patience,
         )

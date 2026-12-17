@@ -98,6 +98,7 @@ class SiteNotificationCases:
         settings: OwnerSettings = owner_settings_service.get(db, site.user_id)
         summary: SiteSummary = site_service.summary_of(site, settings.writing_rules)
         point: SitePoint | None = self._notified_point(notified, summary, notification)
+        problem_view: NotificationProblemView | None = SiteEvidence.problem_view_of(summary.lead)
         case: NotificationCase = NotificationCase(
             key=self.case_key(site),
             title=site.business_name,
@@ -107,8 +108,8 @@ class SiteNotificationCases:
             facts=self._facts_of(db, site, summary, point, settings),
             links=[NotificationLink(label="Ouvrir le site", url=site.website)],
             evidence=SiteEvidence.of(site, point),
-            website_url=site.website,
-            problem_view=SiteEvidence.problem_view_of(point),
+            website_url=SiteEvidence.page_to_photograph(site, problem_view),
+            problem_view=problem_view,
             open_url=f"/dashboard/site-care/sites/{site.id}",
             email=self._email_action_of(db, site, settings),
         )

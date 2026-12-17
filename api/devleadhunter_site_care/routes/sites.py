@@ -13,6 +13,7 @@ from sqlalchemy.orm import Session
 
 from core.clock import naive_utc_now
 from core.database import get_db
+from core.product_modules.notification_detail import NotificationProblemView
 from core.server_sent_events import SERVER_SENT_EVENTS_HEADERS, server_sent_events
 from models.user import User
 from schemas.notification import NotificationScreenshotsOut
@@ -346,13 +347,14 @@ async def get_site_screenshots(
     site: SiteCareSite = _owned_site(db, current_user, site_id)
     settings: OwnerSettings = owner_settings_service.get(db, current_user.id)
     lead: SitePoint | None = site_service.summary_of(site, settings.writing_rules).lead
+    problem_view: NotificationProblemView | None = SiteEvidence.problem_view_of(lead)
     return await case_screenshots_service.page_screenshots(
         db,
         user_id=current_user.id,
         module_key=MODULE_KEY,
         case_key=SiteEvidence.case_key(site),
-        website_url=site.website,
-        problem_view=SiteEvidence.problem_view_of(lead),
+        website_url=SiteEvidence.page_to_photograph(site, problem_view),
+        problem_view=problem_view,
     )
 
 

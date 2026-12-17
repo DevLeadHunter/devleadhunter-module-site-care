@@ -9,7 +9,7 @@ from core.product_modules.notification_detail import NotificationEvidence, Notif
 from devleadhunter_site_care.catalog import HackSignKind, PointKey
 from devleadhunter_site_care.models.site import SiteCareSite
 from devleadhunter_site_care.services.site_points import SitePoint
-from devleadhunter_site_care.services.site_reader import HiddenGamblingLink, SiteReading
+from devleadhunter_site_care.services.site_reader import HiddenGamblingLink, SiteAddress, SiteReading
 from devleadhunter_site_care.services.site_wording import LeadWordings
 
 
@@ -124,3 +124,32 @@ class SiteEvidence:
         if sign is not None and sign not in cls._SIGNS_HIDDEN_IN_THE_HOME_PAGE:
             return None
         return NotificationProblemView(label=cls.HIDDEN_LINKS_VIEW_LABEL, data={"point_key": point.key.value})
+
+    @staticmethod
+    def page_to_photograph(site: SiteCareSite, problem_view: NotificationProblemView | None) -> str:
+        """
+        The page of a site the core photographs on a computer and on a phone, next to the photograph of its problem.
+
+        A post a hack published shows the problem inside the site's own pages, where its home page looks as usual. A
+        post whose address the feed gives in a form no browser opens is passed over.
+
+        Args:
+            site: The site.
+            problem_view: The problem photographed with it, None when the site shows none.
+
+        Returns:
+            The address of the first of the problem's posts that is on the site, else the site's own address.
+        """
+        posts: object = problem_view.data.get("posts") if problem_view is not None else None
+        if not isinstance(posts, list):
+            return site.website
+        site_host: str = SiteAddress.bare_host(SiteAddress.host_of(site.website))
+        for post in posts:
+            address: str = str(post).rpartition(" → ")[2]
+            try:
+                post_host: str = SiteAddress.bare_host(SiteAddress.host_of(address))
+            except ValueError:
+                continue
+            if post_host == site_host:
+                return address
+        return site.website

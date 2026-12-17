@@ -27,7 +27,7 @@ from models.prospect_db import ProspectDB
 from models.user import User
 from services.case_screenshots_service import CaseScreenshotsService
 
-from devleadhunter_site_care.catalog import PointKey
+from devleadhunter_site_care.catalog import HackSignKind, PointKey
 from devleadhunter_site_care.migrations import keep_site_care_first_message_photographs
 from devleadhunter_site_care.models.sent_message import SiteCareSentMessage
 from devleadhunter_site_care.models.site import SiteCareSite
@@ -36,7 +36,7 @@ from devleadhunter_site_care.routes.public_pages import get_public_page
 from devleadhunter_site_care.schemas.public_page import PublicPage
 from devleadhunter_site_care.services.owner_settings_service import owner_settings_service
 from devleadhunter_site_care.services.site_evidence import SiteEvidence
-from devleadhunter_site_care.services.site_reader import HiddenGamblingLink
+from devleadhunter_site_care.services.site_reader import HackSign, HiddenGamblingLink
 from devleadhunter_site_care.services.site_service import site_service
 from devleadhunter_site_care.services.site_views import site_views
 from devleadhunter_site_care.services.spam_posts_page import SpamPostsPage
@@ -248,6 +248,112 @@ class TestTheNotificationOfASite:
 
         assert SiteCareModule().notification_detail(db, foreign) is None
         assert SiteCareModule().notification_detail(db, watch_page) is None
+
+    def test_a_post_a_hack_published_is_photographed_for_the_notification(self, db: Session, owner: User) -> None:
+        site = _site(
+            db,
+            owner,
+            "Bellanger Électricité",
+            "bellanger-electricite.test",
+            hack_signs=[
+                HackSign(
+                    kind=HackSignKind.SPAM_POSTS.value,
+                    details=["« Best Online Casinos » → https://bellanger-electricite.test/best-casinos/"],
+                )
+            ],
+        )
+
+        detail: NotificationDetail | None = SiteCareModule().notification_detail(db, _notification(site, _HACKED_BODY))
+
+        assert detail is not None
+        assert detail.cases[0].website_url == "https://bellanger-electricite.test/best-casinos/"
+
+    def test_a_notification_of_another_point_photographs_the_page_of_the_hack_like_the_sheet(
+        self, db: Session, owner: User
+    ) -> None:
+        site = _site(
+            db,
+            owner,
+            "Bellanger Électricité",
+            "bellanger-electricite.test",
+            https="absent",
+            hack_signs=[
+                HackSign(
+                    kind=HackSignKind.SPAM_POSTS.value,
+                    details=["« Best Online Casinos » → https://bellanger-electricite.test/best-casinos/"],
+                )
+            ],
+        )
+        worse: StoredNotification = _notification(
+            site, "nouveau point à corriger.", {"kind": "worse", "site_id": site.id, "point_keys": ["https"]}
+        )
+
+        detail: NotificationDetail | None = SiteCareModule().notification_detail(db, worse)
+
+        assert detail is not None
+        assert detail.cases[0].website_url == "https://bellanger-electricite.test/best-casinos/"
+        assert detail.cases[0].problem_view is not None
+        assert detail.cases[0].problem_view.label == SiteEvidence.SPAM_POSTS_VIEW_LABEL
+
+    @pytest.mark.parametrize(
+        ("problem_view", "photographed_page"),
+        [
+            pytest.param(
+                NotificationProblemView(
+                    label=SiteEvidence.SPAM_POSTS_VIEW_LABEL,
+                    data={"posts": ["« Casinos → les 10 meilleurs » → https://jardins-guillot.test/best-casinos/"]},
+                ),
+                "https://jardins-guillot.test/best-casinos/",
+                id="a post on the site",
+            ),
+            pytest.param(
+                NotificationProblemView(
+                    label=SiteEvidence.SPAM_POSTS_VIEW_LABEL,
+                    data={
+                        "posts": [
+                            "« Casino » → https://casino.test/bonus/",
+                            "« Paris sportifs » → https://www.jardins-guillot.test/paris/",
+                        ]
+                    },
+                ),
+                "https://www.jardins-guillot.test/paris/",
+                id="the first post that is on the site",
+            ),
+            pytest.param(
+                NotificationProblemView(
+                    label=SiteEvidence.SPAM_POSTS_VIEW_LABEL,
+                    data={
+                        "posts": [
+                            "« Promo » → https://[promo/casino",
+                            "« Paris sportifs » → https://jardins-guillot.test/paris/",
+                        ]
+                    },
+                ),
+                "https://jardins-guillot.test/paris/",
+                id="a post whose address no browser opens is passed over",
+            ),
+            pytest.param(
+                NotificationProblemView(
+                    label=SiteEvidence.SPAM_POSTS_VIEW_LABEL,
+                    data={"posts": ["« Casino » → https://casino.test/bonus/"]},
+                ),
+                "https://www.jardins-guillot.test/",
+                id="no post on the site",
+            ),
+            pytest.param(
+                NotificationProblemView(label=SiteEvidence.HIDDEN_LINKS_VIEW_LABEL, data={"point_key": "hacked"}),
+                "https://www.jardins-guillot.test/",
+                id="a problem hidden in the home page",
+            ),
+            pytest.param(None, "https://www.jardins-guillot.test/", id="no problem"),
+        ],
+    )
+    def test_a_post_a_hack_published_on_the_site_is_photographed_in_place_of_its_home_page(
+        self, problem_view: NotificationProblemView | None, photographed_page: str
+    ) -> None:
+        site = SiteCareSite(website="https://www.jardins-guillot.test/", host="jardins-guillot.test")
+
+        assert SiteEvidence.page_to_photograph(site, problem_view) == photographed_page
 
     def test_a_problem_the_module_does_not_show_gives_no_page_to_photograph(self) -> None:
         other_view = NotificationProblemView(label="Le cadenas", data={"point_key": "https"})

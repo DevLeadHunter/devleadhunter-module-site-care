@@ -29,7 +29,7 @@ from services.prospect_email_writer import (
     ProspectEmailWriting,
 )
 
-from devleadhunter_site_care.catalog import ContactIssue
+from devleadhunter_site_care.catalog import ContactIssue, HackSignKind
 from devleadhunter_site_care.migrations import add_site_care_found_at, add_site_care_sent_message_body
 from devleadhunter_site_care.models.care_plan import SiteCarePlan
 from devleadhunter_site_care.models.site import SiteCareSite
@@ -37,7 +37,7 @@ from devleadhunter_site_care.module import SiteCareModule
 from devleadhunter_site_care.services.owner_clock import OwnerClock
 from devleadhunter_site_care.services.owner_settings_service import owner_settings_service
 from devleadhunter_site_care.services.site_list_views import Counts, site_list_views
-from devleadhunter_site_care.services.site_reader import HiddenGamblingLink
+from devleadhunter_site_care.services.site_reader import HackSign, HiddenGamblingLink
 from devleadhunter_site_care.services.site_service import site_service
 
 _API: str = "/api/v1/site-care"
@@ -633,6 +633,45 @@ class TestProof:
         )
 
         assert proof_photographs["started"] == [f"site-{three_sites['night'].id}"]
+
+    def test_the_photographs_taken_for_an_email_show_the_post_a_hack_published(
+        self,
+        client: TestClient,
+        auth_headers: dict[str, str],
+        db: Session,
+        owner: User,
+        sender_configured: list[dict[str, Any]],
+        proof_photographs: dict[str, Any],
+    ) -> None:
+        sent_now, planned = (
+            _site(
+                db,
+                owner,
+                business_name,
+                host,
+                _THAT_NIGHT,
+                hack_signs=[
+                    HackSign(kind=HackSignKind.SPAM_POSTS.value, details=[f"« Casinos » → https://{host}/casinos/"])
+                ],
+            )
+            for business_name, host in (
+                ("Jardins Guillot", "jardins-guillot.test"),
+                ("Élagage Renaud", "elagage-renaud.test"),
+            )
+        )
+
+        client.post(f"{_SITES}/{sent_now.id}/send", json={"with_page_link": True}, headers=auth_headers)
+        client.post(
+            f"{_SITES}/{planned.id}/send",
+            json={"with_page_link": True, "send_at": (naive_utc_now() + timedelta(hours=20)).isoformat()},
+            headers=auth_headers,
+        )
+
+        assert len(sender_configured) == 1
+        assert proof_photographs["pages"] == [
+            "https://jardins-guillot.test/casinos/",
+            "https://elagage-renaud.test/casinos/",
+        ]
 
     def test_the_sheet_shows_the_photograph_with_the_day_it_was_taken(
         self,

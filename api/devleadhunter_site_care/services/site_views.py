@@ -8,6 +8,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from core.clock import naive_utc_now
+from core.product_modules.notification_detail import NotificationProblemView
 from enums.email_status import EmailStatus
 from models.email_log import EmailLog
 from models.email_reply import EmailReply
@@ -275,13 +276,14 @@ class SiteViews:
         lead: SitePoint | None = site_service.summary_of(site, settings.writing_rules).lead
         if lead is None or lead.key != PointKey.HACKED:
             return SiteProof(status="none")
+        problem_view: NotificationProblemView | None = SiteEvidence.problem_view_of(lead)
         screenshots: NotificationScreenshotsOut = await case_screenshots_service.page_screenshots(
             db,
             user_id=site.user_id,
             module_key=MODULE_KEY,
             case_key=SiteEvidence.case_key(site),
-            website_url=site.website,
-            problem_view=SiteEvidence.problem_view_of(lead),
+            website_url=SiteEvidence.page_to_photograph(site, problem_view),
+            problem_view=problem_view,
         )
         if screenshots.status == "failed":
             return SiteProof(status="failed")
