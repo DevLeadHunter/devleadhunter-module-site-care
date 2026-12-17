@@ -24,6 +24,7 @@ import type {
   SiteCareSendPayload,
   SiteCareSiteDetail,
   SiteCareSiteEmailUpdate,
+  SiteCareSiteMatchesResponse,
 } from '../types/SiteCareSite'
 import type {
   SiteCareContacted,
@@ -99,6 +100,17 @@ export class SiteCareService {
    */
   static getSite(siteId: number): Promise<SiteCareSiteDetail> {
     return ApiClient.get<SiteCareSiteDetail>(`${SITE_CARE_API_BASE}/sites/${siteId}`)
+  }
+
+  /**
+   * Find the sites whose name, city, address or phone number holds what was typed, every list together.
+   * @param searchedText - The words or the number typed.
+   * @returns The sites, the most pressing first.
+   */
+  static listMatchingSites(searchedText: string): Promise<SiteCareSiteMatchesResponse> {
+    return ApiClient.get<SiteCareSiteMatchesResponse>(`${SITE_CARE_API_BASE}/sites/matching`, {
+      params: { q: searchedText },
+    })
   }
 
   /**

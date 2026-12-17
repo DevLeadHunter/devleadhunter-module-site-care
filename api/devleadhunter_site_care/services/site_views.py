@@ -47,6 +47,8 @@ from devleadhunter_site_care.schemas.site import (
     SiteLead,
     SiteListItem,
     SiteListResponse,
+    SiteMatch,
+    SiteMatchesResponse,
     SitePointView,
     SiteProof,
     SiteState,
@@ -57,7 +59,13 @@ from devleadhunter_site_care.services.address_doubt_wording import AddressDoubtW
 from devleadhunter_site_care.services.care_plan_service import care_plan_service
 from devleadhunter_site_care.services.owner_clock import OwnerClock
 from devleadhunter_site_care.services.owner_settings_service import OwnerSettings
-from devleadhunter_site_care.services.send_service import FIRST_MESSAGE, FOLLOW_UP, MONTHLY_REPORT, send_service
+from devleadhunter_site_care.services.send_service import (
+    FIRST_MESSAGE,
+    FOLLOW_UP,
+    MONTHLY_REPORT,
+    PlannedEmails,
+    send_service,
+)
 from devleadhunter_site_care.services.site_evidence import SiteEvidence
 from devleadhunter_site_care.services.site_lists import ContactedSite, site_lists
 from devleadhunter_site_care.services.site_message import Money, OutgoingMessage, SheetLines, SiteMessageWriter
@@ -146,6 +154,33 @@ class SiteViews:
             trades=[TradeOption(key=key, label=TradeCatalog.resolve(key).label) for key in listing.trades],
             matching_count=listing.matching_count,
             sites=self.list_items(db, listing.sites, settings),
+        )
+
+    @staticmethod
+    def matches_response(db: Session, user_id: int, sites: list[SiteCareSite]) -> SiteMatchesResponse:
+        """
+        The sites the search of the whole dashboard found, each saying whether it shows in « Contactés ».
+
+        Args:
+            db: Active database session.
+            user_id: The owner.
+            sites: The sites found, the most pressing first.
+
+        Returns:
+            The response of ``GET /site-care/sites/matching``.
+        """
+        planned: PlannedEmails = send_service.planned_emails(db, user_id)
+        return SiteMatchesResponse(
+            sites=[
+                SiteMatch(
+                    id=site.id,
+                    business_name=site.business_name,
+                    city=site.city,
+                    phone=site.phone,
+                    is_contacted=site.written_at is not None or site.id in planned.first_messages,
+                )
+                for site in sites
+            ]
         )
 
     def list_items(self, db: Session, sites: list[SiteCareSite], settings: OwnerSettings) -> list[SiteListItem]:

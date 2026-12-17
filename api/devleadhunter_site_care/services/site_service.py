@@ -8,10 +8,11 @@ import unicodedata
 from dataclasses import dataclass, field
 from typing import Any, ClassVar
 
-from sqlalchemy import ColumnElement, String, and_, cast, func, select
+from sqlalchemy import ColumnElement, String, and_, cast, func, or_, select
 from sqlalchemy.orm import Session
 
 from core.clock import naive_utc_now
+from services.phone_number_search import PhoneNumberQuery, PhoneNumberSearch
 
 from devleadhunter_site_care.catalog import (
     FIX_LEAD_ORDER,
@@ -119,7 +120,7 @@ class SiteService:
             tab: The tab asked for.
             trade: A trade key to keep, None for every trade.
             kind: A kind of issue to keep, None for every kind.
-            text: Words of a name, a city or an address to look for.
+            text: Words of a name, a city or an address, or a phone number, to look for.
             limit: How many sites at most.
             offset: How many to skip.
             site_ids: The only sites to keep (those a date of the watch concerns), None for every site.
@@ -191,6 +192,30 @@ class SiteService:
             return None
         return site
 
+    def list_matching_sites(self, db: Session, user_id: int, text: str, limit: int) -> list[SiteCareSite]:
+        """
+        The owner's sites whose name, city, address or phone number holds what was typed, whatever their tab.
+
+        Args:
+            db: Active database session.
+            user_id: The owner.
+            text: The words or the number typed.
+            limit: How many sites at most.
+
+        Returns:
+            The sites, the most pressing first, or none for an empty text.
+        """
+        if not text.strip():
+            return []
+        return list(
+            db.execute(
+                select(SiteCareSite)
+                .where(SiteCareSite.user_id == user_id, SiteCareSite.archived_at.is_(None), self.text_filter(text))
+                .order_by(SiteCareSite.lead_rank, SiteCareSite.id)
+                .limit(limit)
+            ).scalars()
+        )
+
     @staticmethod
     def tab_of(site: SiteCareSite) -> SiteTab:
         """The tab a site falls under."""
@@ -222,10 +247,10 @@ class SiteService:
     @classmethod
     def text_filter(cls, text: str) -> ColumnElement[bool]:
         """
-        The sites whose name, city or address holds some words, as a query filter.
+        The sites whose name, city, address or phone number holds what was typed, as a query filter.
 
         Args:
-            text: The words typed.
+            text: The words or the number typed.
 
         Returns:
             The filter, on the form the list's search compares; a software and its version (« PHP 8.2 ») is
@@ -236,7 +261,14 @@ class SiteService:
         if software_version is not None:
             spaced: str = re.sub(r"(?<=[a-z])(?=\d)", " ", folded_text)
             return func.lower(cast(SiteCareSite.points, String)).like(f"%{spaced}%")
-        return SiteCareSite.search_text.like(f"%{folded_text}%")
+        words_filter: ColumnElement[bool] = SiteCareSite.search_text.like(f"%{folded_text}%")
+        phone_number_query: PhoneNumberQuery | None = PhoneNumberSearch.parse_query(text)
+        if phone_number_query is None:
+            return words_filter
+        return or_(
+            words_filter,
+            PhoneNumberSearch.build_filter(phone_number_query, SiteCareSite.phone, SiteCareSite.country),
+        )
 
     @staticmethod
     def summary_of(site: SiteCareSite, rules: WritingRules) -> SiteSummary:

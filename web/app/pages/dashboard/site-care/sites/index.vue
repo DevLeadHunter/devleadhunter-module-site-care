@@ -6,7 +6,7 @@
         <button
           type="button"
           class="-mr-2 flex size-11 cursor-pointer items-center justify-center rounded-full text-[var(--app-ink)] hover:bg-[var(--app-surface-2)] @4xl:hidden"
-          aria-label="Chercher un nom ou une ville"
+          aria-label="Chercher un nom, une ville ou un numéro"
           :aria-expanded="isSearchOpen"
           @click="toggleSearch"
         >
@@ -26,7 +26,7 @@
           type="search"
           enterkeyhint="search"
           autocomplete="off"
-          placeholder="Nom, ville ou PHP 8.2"
+          placeholder="Nom, numéro ou PHP 8.2"
           class="h-full min-w-0 flex-1 border-0 bg-transparent text-base text-[var(--app-ink)] outline-none placeholder:text-[var(--app-ink-soft)] @4xl:text-sm"
           @focus="isSearchOpen = true"
         />

@@ -29,6 +29,7 @@ from devleadhunter_site_care.schemas.site import (
     SiteEmailBody,
     SiteFollowUpBody,
     SiteListResponse,
+    SiteMatchesResponse,
     SiteProof,
     SiteSendBody,
 )
@@ -102,6 +103,18 @@ async def list_sites(
     return site_views.list_response(
         db, listing, settings, watch_date_label=narrowing_date.line.title if narrowing_date else None
     )
+
+
+@router.get("/matching", response_model=SiteMatchesResponse)
+async def list_matching_sites(
+    q: str = Query(..., max_length=120),
+    limit: int = Query(6, ge=1, le=20),
+    current_user: User = Depends(get_current_active_user),
+    db: Session = Depends(get_db),
+) -> SiteMatchesResponse:
+    """The user's sites whose name, city, address or phone number holds ``q``, every tab together."""
+    sites: list[SiteCareSite] = site_service.list_matching_sites(db, current_user.id, q, limit)
+    return site_views.matches_response(db, current_user.id, sites)
 
 
 @router.get("/{site_id}", response_model=SiteDetail)

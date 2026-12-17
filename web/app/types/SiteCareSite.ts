@@ -202,3 +202,17 @@ export type SiteCareSendPayload = {
   body?: string
   send_at?: string | null
 }
+
+/** A site the search of the whole dashboard found; `is_contacted` says whether it shows in « Contactés ». */
+export type SiteCareSiteMatch = {
+  id: number
+  business_name: string
+  city: string | null
+  phone: string | null
+  is_contacted: boolean
+}
+
+/** Answer of `GET /site-care/sites/matching`: the sites found, the most pressing first. */
+export type SiteCareSiteMatchesResponse = {
+  sites: SiteCareSiteMatch[]
+}

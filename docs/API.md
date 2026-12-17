@@ -248,6 +248,33 @@ type SiteDetail = {
 - Une seule relance par site : `can_follow_up` est vrai quand le premier mail est parti, qu'aucune relance n'est
   partie ni programmée, que l'entreprise n'a pas répondu, et que le cœur permet encore de lui écrire.
 
+### `SiteMatch`
+
+Un site trouvé par la recherche de tout le dashboard (Ctrl K), sur `GET /site-care/sites/matching`.
+
+```ts
+{
+  id: number
+  business_name: string
+  city: string | null
+  phone: string | null // le numéro de sa fiche Google
+  is_contacted: boolean // vrai une fois son premier mail parti ou programmé : sa fiche s'ouvre dans « Contactés »
+}
+```
+
+### Recherche par numéro de téléphone
+
+Le `q` des listes (`/sites`, `/sites/matching`, `/to-contact`, `/writing-batch`) trouve aussi un site par le numéro
+de sa fiche Google, écrit de n'importe quelle façon : « 06 12 34 56 78 », « 0612345678 », « +33 6 12 34 56 78 »,
+« 0033 6 12 » et « 34 56 78 » trouvent le numéro enregistré « 06.12.34.56.78 » comme « +33 6 12 34 56 78 ».
+
+- Un numéro enregistré sans indicatif se lit dans le pays du site : « +41 79 » trouve le « 079 … » d'un site suisse,
+  pas celui d'un site français.
+- Le Luxembourg et le Québec composent sans « 0 » : « 0621 » ne trouve pas « +352 621 … », « 621 » le trouve.
+- Des chiffres qui ne commencent ni par « 0 » ni par « + » sont cherchés partout dans le numéro, à partir de trois.
+- Les règles sont celles du cœur (`api/services/phone_number_search.py`), testées sur les cas de son
+  `api/tests/phone_number_search_cases.json` ; le dashboard suit les mêmes dans les listes qu'il filtre lui-même.
+
 ## Routes
 
 ### Sites et fiches
@@ -258,6 +285,7 @@ Depuis la v1.15.0, le dashboard lit ses listes sur les routes des « Écrans du 
 | Méthode et chemin | Corps ou paramètres | Réponse |
 | --- | --- | --- |
 | `GET /site-care/sites` | `tab` (défaut `to_write` ; `all` = tous les onglets), `trade` (clé de métier), `kind`, `q`, `watch_date` (la clé d'une date de la veille : ne garde que ses sites ; une date qui ne concerne plus aucun site est ignorée), `limit` (défaut 100, max 500), `offset` | `SiteListResponse` |
+| `GET /site-care/sites/matching` | `q` (mots d'un nom, d'une ville ou d'une adresse, ou un numéro de téléphone ; 120 caractères au plus), `limit` (défaut 6, max 20) | `{ sites: SiteMatch[] }` : les sites de tous les onglets qui répondent, les plus pressants d'abord ; la recherche de tout le dashboard (Ctrl K) les montre |
 | `GET /site-care/sites/{id}` | | `SiteDetail` |
 | `PATCH /site-care/sites/{id}` | `{ "email": "contact@exemple.fr" }` (une adresse vide retire celle du site) | `SiteDetail` |
 | `POST /site-care/sites/{id}/find-email` | | `SiteDetail` (son `email` est rempli quand une adresse est trouvée) |
@@ -368,7 +396,7 @@ ligne, l'entreprise et un fait en dessous ; l'API écrit tous les libellés.
 | Méthode et chemin | Corps ou paramètres | Réponse |
 | --- | --- | --- |
 | `GET /site-care/home` | | `SiteHomeResponse` |
-| `GET /site-care/to-contact` | `issue` (`ContactIssue`, défaut `all`), `q` (mots d'un nom ou d'une ville, sans compter les accents ni les majuscules ; 120 caractères au plus), `limit` (défaut 30, max 200), `offset` | `ToContactResponse` |
+| `GET /site-care/to-contact` | `issue` (`ContactIssue`, défaut `all`), `q` (mots d'un nom ou d'une ville, sans compter les accents ni les majuscules, ou un numéro de téléphone, voir « Recherche par numéro de téléphone » ; 120 caractères au plus), `limit` (défaut 30, max 200), `offset` | `ToContactResponse` |
 | `GET /site-care/writing-batch` | `issue`, `q` | `WritingBatchResponse` : les sites les plus récents du choix, dix au plus, dont les mails s'écrivent à la suite |
 | `POST /site-care/writing-batch` | `{ "site_ids": [12, 31] }` (1 à 50, dans l'ordre de la relecture) | `WritingBatchResponse` : parmi les sites préparés par l'assistant, ceux à qui un mail peut encore partir |
 | `GET /site-care/contacted` | | `ContactedResponse` |

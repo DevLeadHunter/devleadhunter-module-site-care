@@ -239,6 +239,22 @@ class SiteListResponse(BaseModel):
     sites: list[SiteListItem]
 
 
+class SiteMatch(BaseModel):
+    """A site the search of the whole dashboard found; ``is_contacted`` says whether it shows in « Contactés »."""
+
+    id: int
+    business_name: str
+    city: str | None = None
+    phone: str | None = None
+    is_contacted: bool
+
+
+class SiteMatchesResponse(BaseModel):
+    """The sites the search of the whole dashboard found, the most pressing first."""
+
+    sites: list[SiteMatch]
+
+
 class SiteEmailBody(BaseModel):
     """The address the owner types for a site; empty removes it."""
 
