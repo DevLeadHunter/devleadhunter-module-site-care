@@ -395,9 +395,19 @@ class TestSheet:
         return site
 
     @staticmethod
-    def _reopen_bounced_sites() -> int:
-        """One check of the sites whose first message bounced."""
-        return asyncio.run(SendService().reopen_sites_whose_first_message_bounced())
+    def _fail_last_email(db: Session, site_id: int) -> SiteCareSite:
+        """The site, its last email failed by the provider after taking it, as the core records it."""
+        site = db.get(SiteCareSite, site_id)
+        db.refresh(site)
+        log = db.get(EmailLog, site.last_email_log_id)
+        log.status, log.failed_at = EmailStatus.FAILED.value, naive_utc_now()
+        db.commit()
+        return site
+
+    @staticmethod
+    def _reopen_sites() -> int:
+        """One check of the sites whose first message did not arrive."""
+        return asyncio.run(SendService().reopen_sites_whose_first_message_did_not_arrive())
 
     def test_a_first_message_its_address_refused_does_not_count_as_written(
         self,
@@ -412,7 +422,7 @@ class TestSheet:
         site = self._bounce_last_email(db, site_to_write["id"])
         bounced_log_id: int = site.last_email_log_id
 
-        reopened_count = self._reopen_bounced_sites()
+        reopened_count = self._reopen_sites()
         db.refresh(site)
         given_back = (site.written_at, site.email, site.refused_emails)
         sheet = client.get(f"{_SITES}/{site.id}", headers=auth_headers).json()
@@ -435,7 +445,30 @@ class TestSheet:
             "contact@jardins-guillot.test",
             "accueil@jardins-guillot.test",
         ]
-        assert self._reopen_bounced_sites() == 0
+        assert self._reopen_sites() == 0
+
+    def test_a_first_message_the_provider_failed_to_send_gives_the_site_back_with_its_address(
+        self,
+        client: TestClient,
+        auth_headers: dict[str, str],
+        db: Session,
+        site_to_write: dict[str, Any],
+        sender_configured: list[dict[str, Any]],
+        bounces_told: list[dict[str, Any]],
+    ) -> None:
+        client.post(f"{_SITES}/{site_to_write['id']}/send", json={}, headers=auth_headers)
+        site = self._fail_last_email(db, site_to_write["id"])
+
+        reopened_count = self._reopen_sites()
+        db.refresh(site)
+        given_back = (site.written_at, site.email, site.refused_emails)
+        sent_again = client.post(f"{_SITES}/{site.id}/send", json={}, headers=auth_headers)
+
+        assert reopened_count == 1
+        assert given_back == (None, "contact@jardins-guillot.test", None)
+        assert bounces_told == []
+        assert sent_again.status_code == 200, sent_again.text
+        assert [payload["to_email"] for payload in sender_configured] == ["contact@jardins-guillot.test"] * 2
 
     def test_a_delivery_seen_before_the_bounce_does_not_keep_the_site_written(
         self,
@@ -449,7 +482,7 @@ class TestSheet:
         client.post(f"{_SITES}/{site_to_write['id']}/send", json={}, headers=auth_headers)
         self._bounce_last_email(db, site_to_write["id"], delivered_at=naive_utc_now() - timedelta(minutes=2))
 
-        assert self._reopen_bounced_sites() == 1
+        assert self._reopen_sites() == 1
 
     def test_an_old_bounce_gives_the_site_back_without_telling_it(
         self,
@@ -463,7 +496,7 @@ class TestSheet:
         client.post(f"{_SITES}/{site_to_write['id']}/send", json={}, headers=auth_headers)
         self._bounce_last_email(db, site_to_write["id"], bounced_at=naive_utc_now() - timedelta(days=2))
 
-        assert self._reopen_bounced_sites() == 1
+        assert self._reopen_sites() == 1
         assert bounces_told == []
 
     def test_an_address_typed_in_place_of_the_refused_one_stays_when_the_site_is_given_back(
@@ -481,7 +514,7 @@ class TestSheet:
         )
         site = self._bounce_last_email(db, site_to_write["id"])
 
-        self._reopen_bounced_sites()
+        self._reopen_sites()
         db.refresh(site)
 
         assert (site.written_at, site.email, site.email_source, site.refused_emails) == (
@@ -516,7 +549,7 @@ class TestSheet:
         db.commit()
         kept_page_before = site.first_message_page is not None
 
-        self._reopen_bounced_sites()
+        self._reopen_sites()
         db.refresh(site)
         planned_follow_up = db.execute(select(ScheduledEmail)).scalar_one()
 
@@ -546,7 +579,7 @@ class TestSheet:
             headers=auth_headers,
         )
 
-        reopened_count = self._reopen_bounced_sites()
+        reopened_count = self._reopen_sites()
         db.refresh(site)
 
         assert len(sender_configured) == 2
@@ -565,7 +598,7 @@ class TestSheet:
         client.post(f"{_SITES}/{site_to_write['id']}/send", json={}, headers=auth_headers)
         site = self._bounce_last_email(db, site_to_write["id"], status=EmailStatus.REPLIED.value)
 
-        reopened_count = self._reopen_bounced_sites()
+        reopened_count = self._reopen_sites()
         db.refresh(site)
 
         assert (reopened_count, site.email) == (0, "contact@jardins-guillot.test")
@@ -589,7 +622,7 @@ class TestSheet:
         )
         site = self._bounce_last_email(db, site_to_write["id"])
 
-        reopened_count = self._reopen_bounced_sites()
+        reopened_count = self._reopen_sites()
         db.refresh(site)
 
         assert len(sender_configured) == 2
@@ -607,7 +640,7 @@ class TestSheet:
     ) -> None:
         client.post(f"{_SITES}/{site_to_write['id']}/send", json={}, headers=auth_headers)
         site = self._bounce_last_email(db, site_to_write["id"])
-        self._reopen_bounced_sites()
+        self._reopen_sites()
         client.patch(f"{_SITES}/{site.id}", json={"email": "accueil@jardins-guillot.test"}, headers=auth_headers)
         send_at: str = (naive_utc_now() + timedelta(hours=9)).isoformat()
 

@@ -50,7 +50,7 @@ class SiteCareSite(Base):
         email_draft: The first email the AI wrote for the site, as the owner left it, kept until it leaves.
         told_point_lost_at: When a check last took off the sheet a point it told, None when none did: an email
             written before then may tell what the site no longer shows.
-        written_at: When the first message left, None again once its address refused it.
+        written_at: When the first message left, None again once it did not arrive.
         first_message_page: The page prepared for its owner as it stood when the first message left: the link of
             that message keeps showing it, whatever a later check finds. It is read again as a public page each
             time, so a field added to that page later needs a default.

@@ -188,6 +188,8 @@ Avant qu'un premier mail parte ou soit programmé, le serveur de mail de l'adres
 sans rien envoyer) : s'il répond que la boîte n'existe pas, le mail est refusé avec sa raison. Un serveur qui ne
 répond rien de sûr laisse partir le mail. Un premier mail que son adresse refuse ensuite (rebond) ne compte pas comme
 écrit : l'adresse est écartée pour de bon, et une notification mène à la fiche du site, qui attend une autre adresse.
+Un premier mail que Resend n'a pas pu envoyer (quota du jour atteint) ne compte pas non plus : le site revient dans
+« À contacter » avec son adresse.
 
 ## Contenu
 

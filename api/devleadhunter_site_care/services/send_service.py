@@ -95,14 +95,14 @@ class PlannedEmails:
 @dataclass(frozen=True)
 class ReopenedSite:
     """
-    A site whose first message its address refused, counted as never written again.
+    A site whose first message did not arrive, counted as never written again.
 
     Attributes:
         site_id: The site.
         user_id: Its owner.
         business_name: The business.
-        email_log_id: The core's log of the refused message.
-        bounced_at: When the address refused it.
+        email_log_id: The core's log of the message.
+        bounced_at: When its address refused it, None when the provider failed to send it.
     """
 
     site_id: int
@@ -843,9 +843,10 @@ class SendService:
         if not await EmailDomainCheck().receives_mail(typed_email):
             raise SiteCareError(self.NO_MAIL_SERVER_REFUSAL.format(email=typed_email))
 
-    async def reopen_sites_whose_first_message_bounced(self) -> int:
+    async def reopen_sites_whose_first_message_did_not_arrive(self) -> int:
         """
-        Count as never written each site whose last email is a first message its address refused, and tell its owner.
+        Count as never written each site whose last email is a first message that did not arrive, and tell its owner
+        of the ones its address refused.
 
         The owner gets the link of the site's sheet, as a site without an address shows in no list; the push takes
         the tag of the core's about the bounce, and replaces it on the phone. A bounce older than
@@ -855,7 +856,9 @@ class SendService:
         Returns:
             How many sites count as never written again.
         """
-        reopened_sites: list[ReopenedSite] = await asyncio.to_thread(self._reopen_sites_whose_first_message_bounced)
+        reopened_sites: list[ReopenedSite] = await asyncio.to_thread(
+            self._reopen_sites_whose_first_message_did_not_arrive
+        )
         told_since: datetime = naive_utc_now() - self.TOLD_BOUNCE_MAX_AGE
         for reopened in reopened_sites:
             if reopened.bounced_at is None or reopened.bounced_at < told_since:
@@ -875,32 +878,33 @@ class SendService:
                 logger.warning("[SiteCare] could not tell the bounce of site %s", reopened.site_id, exc_info=True)
         return len(reopened_sites)
 
-    def _reopen_sites_whose_first_message_bounced(self) -> list[ReopenedSite]:
+    def _reopen_sites_whose_first_message_did_not_arrive(self) -> list[ReopenedSite]:
         """
-        Count as never written each site whose last email is a first message its address refused.
+        Count as never written each site whose last email is a first message its address refused or the provider
+        failed to send.
 
-        The business never received it, so nothing of that message stays: its address is refused for the site for
-        good, as a mailbox its server calls unknown before sending, and taken off the site while it is still its own;
-        the follow-up planned after it is called off and the openings of its page are forgotten. Another address found
-        or typed takes its place, and a first message can leave for it. A message answered after its bounce stays
-        written.
+        The business never received it, so nothing of that message stays: the follow-up planned after it is called off
+        and the openings of its page are forgotten. An address that refused it is refused for the site for good, as a
+        mailbox its server calls unknown before sending, and taken off the site while it is still its own: another
+        address found or typed takes its place. An address the provider failed to write to stays. A first message can
+        then leave again. A message answered by the time of the check stays written.
 
         Returns:
             The sites counted as never written again.
         """
         with SessionLocal() as db:
-            bounced: Sequence[Row[tuple[SiteCareSite, int, str, datetime | None]]] = db.execute(
-                select(SiteCareSite, EmailLog.id, EmailLog.recipient_email, EmailLog.bounced_at)
+            not_arrived: Sequence[Row[tuple[SiteCareSite, int, str, str, datetime | None]]] = db.execute(
+                select(SiteCareSite, EmailLog.id, EmailLog.recipient_email, EmailLog.status, EmailLog.bounced_at)
                 .join(SiteCareSentMessage, SiteCareSentMessage.email_log_id == SiteCareSite.last_email_log_id)
                 .join(EmailLog, EmailLog.id == SiteCareSite.last_email_log_id)
                 .where(
                     SiteCareSite.written_at.is_not(None),
                     SiteCareSentMessage.kind == FIRST_MESSAGE,
-                    EmailLog.status == EmailStatus.BOUNCED.value,
+                    EmailLog.status.in_((EmailStatus.BOUNCED.value, EmailStatus.FAILED.value)),
                 )
             ).all()
             reopened_sites: list[ReopenedSite] = []
-            for site, email_log_id, bounced_email, bounced_at in bounced:
+            for site, email_log_id, recipient_email, status, bounced_at in not_arrived:
                 reopened_sites.append(
                     ReopenedSite(
                         site_id=site.id,
@@ -910,9 +914,10 @@ class SendService:
                         bounced_at=bounced_at,
                     )
                 )
-                site.refused_emails = [*(site.refused_emails or []), bounced_email]
-                if site.email is not None and site.email.lower() == bounced_email.lower():
-                    site.email, site.email_source = None, None
+                if status == EmailStatus.BOUNCED.value:
+                    site.refused_emails = [*(site.refused_emails or []), recipient_email]
+                    if site.email is not None and site.email.lower() == recipient_email.lower():
+                        site.email, site.email_source = None, None
                 site.written_at, site.first_message_page = None, None
                 site.page_opened_at, site.page_last_opened_at, site.page_open_count = None, None, 0
                 planned_follow_up: ScheduledEmail | None = scheduled_email_service.pending_module_email(

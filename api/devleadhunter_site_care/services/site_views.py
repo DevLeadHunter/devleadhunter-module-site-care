@@ -420,7 +420,7 @@ class SiteViews:
         """
         The emails of a site as they left or as they wait for their time: the first one, then its follow-up.
 
-        A first email planned again after its address refused the one sent shows in its place.
+        A first email planned again after the one sent did not arrive shows in its place.
         """
         recipient: str = site.email or ""
         mails: list[SheetMail] = []

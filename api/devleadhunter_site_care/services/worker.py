@@ -2,8 +2,8 @@
 The module's loop inside the API: it reads no site, it watches over the work done elsewhere.
 
 Every few seconds it launches the searches of the night that are due, stops those the day caught up with, tells the
-owners what theirs brought, counts as never written the sites whose first message bounced, and starts the background
-process when work is waiting
+owners what theirs brought, counts as never written the sites whose first message did not arrive, and starts the
+background process when work is waiting
 (:mod:`devleadhunter_site_care.background_process`). Each of its checks is a few short queries, run off the API's
 event loop.
 """
@@ -58,7 +58,7 @@ class SiteCareWorker:
         await self._without_stopping_the_loop(asyncio.to_thread(night_search_service.launch_due_searches))
         await self._without_stopping_the_loop(asyncio.to_thread(night_search_service.stop_searches_at_dawn))
         await self._without_stopping_the_loop(night_search_service.announce_finished_searches())
-        await self._without_stopping_the_loop(send_service.reopen_sites_whose_first_message_bounced())
+        await self._without_stopping_the_loop(send_service.reopen_sites_whose_first_message_did_not_arrive())
         try:
             if await asyncio.to_thread(background_work.is_waiting):
                 return self._process_keeper.keep_running()
