@@ -121,9 +121,10 @@ async def set_site_email(
     current_user: User = Depends(get_current_active_user),
     db: Session = Depends(get_db),
 ) -> SiteDetail:
-    """Store the address the user typed for a site."""
+    """Store the address the user typed for a site; 422 with the reason when it is not one or its domain gets no mail."""
     site: SiteCareSite = _owned_site(db, current_user, site_id)
     try:
+        await send_service.refuse_a_typed_address_without_mail_server(db, body.email)
         site_service.set_email(db, site, body.email)
     except SiteCareError as exc:
         raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_CONTENT, detail=str(exc)) from exc

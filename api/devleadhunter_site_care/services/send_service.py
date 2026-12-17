@@ -797,6 +797,27 @@ class SendService:
         if planned is None or not scheduled_email_service.cancel(db, site.user_id, planned.id):
             raise SiteCareError("Aucun mail n’attend de partir pour ce site.")
 
+    async def refuse_a_typed_address_without_mail_server(self, db: Session, email: str) -> None:
+        """
+        Refuse an address typed by hand whose domain receives no mail, before it takes the place of the site's address.
+
+        Its mail server is not asked about the mailbox here: it can take its time to answer, and the send asks it. The
+        database connection is given back while the domain is looked up.
+
+        Args:
+            db: Active database session.
+            email: The text typed; an empty one removes the site's address and is never refused.
+
+        Raises:
+            SiteCareError: The text is not an email address, or its domain receives no mail; the reason is in French.
+        """
+        typed_email: str = site_service.cleaned_email(email)
+        if not typed_email:
+            return
+        db.commit()
+        if not await EmailDomainCheck().receives_mail(typed_email):
+            raise SiteCareError(self.NO_MAIL_SERVER_REFUSAL.format(email=typed_email))
+
     async def refuse_a_missing_mailbox(self, db: Session, site: SiteCareSite, settings: OwnerSettings) -> None:
         """
         Refuse a first message to an address whose domain receives no mail, or whose server calls the mailbox unknown.

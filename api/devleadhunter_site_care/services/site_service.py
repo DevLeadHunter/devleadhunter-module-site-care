@@ -505,13 +505,30 @@ class SiteService:
         Raises:
             SiteCareError: The text is not an email address.
         """
-        cleaned: str = email.strip().lower()
-        if cleaned and not HomePageFacts.is_email_address(cleaned):
-            raise SiteCareError("Cette adresse e-mail n’est pas valide.")
+        cleaned: str = self.cleaned_email(email)
         if cleaned and site.email is None:
             site.found_at = naive_utc_now()
         site.email, site.email_source = (cleaned, "manual") if cleaned else (None, None)
         db.commit()
+
+    @staticmethod
+    def cleaned_email(email: str) -> str:
+        """
+        An address as the owner typed it, trimmed and in lower case.
+
+        Args:
+            email: The text typed.
+
+        Returns:
+            The address, empty when nothing was typed.
+
+        Raises:
+            SiteCareError: The text is not an email address.
+        """
+        cleaned: str = email.strip().lower()
+        if cleaned and not HomePageFacts.is_email_address(cleaned):
+            raise SiteCareError("Cette adresse e-mail n’est pas valide.")
+        return cleaned
 
     def archive(self, db: Session, site: SiteCareSite) -> None:
         """

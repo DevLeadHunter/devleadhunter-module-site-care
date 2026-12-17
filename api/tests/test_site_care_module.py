@@ -447,6 +447,25 @@ class TestSheet:
         assert (removed["tab"], removed["send_refusal"]) == ("no_email", "Pas d’adresse e-mail pour ce prospect.")
         assert (typed["tab"], typed["email"]) == ("to_write", "patron@jardins-guillot.test")
 
+    def test_an_address_typed_by_hand_whose_domain_receives_no_mail_leaves_the_address_of_the_site_in_place(
+        self,
+        client: TestClient,
+        auth_headers: dict[str, str],
+        site_to_write: dict[str, Any],
+        domains_without_mail: set[str],
+    ) -> None:
+        url = f"{_SITES}/{site_to_write['id']}"
+        mistyped_email = "Contact@Jardins-Guilot.test"
+        domains_without_mail.add("jardins-guilot.test")
+
+        typed = client.patch(url, json={"email": mistyped_email}, headers=auth_headers)
+
+        assert (typed.status_code, typed.json()["detail"]) == (
+            422,
+            "contact@jardins-guilot.test ne reçoit pas de courrier : son domaine n’a pas de serveur de mail.",
+        )
+        assert client.get(url, headers=auth_headers).json()["email"] == site_to_write["email"]
+
     def test_the_address_is_looked_for_on_the_pages_of_the_site(
         self,
         client: TestClient,
