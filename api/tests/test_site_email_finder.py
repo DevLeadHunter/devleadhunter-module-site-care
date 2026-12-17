@@ -112,8 +112,11 @@ class TestPageEmails:
         [
             f"document.write(unescape('{_percent_encoded(_MAILTO_LINK)}'))",
             f"eval(unescape('{_percent_encoded('document.write(' + repr(_MAILTO_LINK) + ')')}'))",
+            'var mails = []; mails[0] = "contact" + "@" + "jardins-guillot" + "." + "test";',
+            "var addy81 = 'contact' + '&#64;'; addy81 = addy81 + 'jardins-guillot' + '&#46;' + 'test';"
+            " var addy_text81 = 'Écrivez-nous';",
         ],
-        ids=["document.write", "eval"],
+        ids=["document.write", "eval", "pieces", "joomla"],
     )
     def test_an_address_a_script_writes_on_the_page_is_read(self, script: str) -> None:
         assert PageEmails.of(f"<p>Contact :</p><script>{script}</script>") == [_ADDRESS]
@@ -122,7 +125,10 @@ class TestPageEmails:
         assert PageEmails.of(f"<p>Jardins Guillot &lt;{_ADDRESS}&gt;</p>") == [_ADDRESS]
 
     def test_an_address_that_only_sits_in_the_code_of_a_script_is_not_the_page_s(self) -> None:
-        html = '<script>/*! carousel.js, auteur@gmail.com */ var owner = "webmaster@studio-web.test";</script>'
+        html = (
+            '<script>/*! carousel.js, auteur@gmail.com */ var owner = "webmaster@studio-web.test";'
+            ' var credit = "webmaster@studio-web.test" + "Studio";</script>'
+        )
 
         assert PageEmails.of(html) == []
 

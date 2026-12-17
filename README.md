@@ -168,7 +168,8 @@ toute autre adresse du domaine du site, et un site gardé par une recherche dont
 de même ses pages lues.
 
 Une adresse est lue même quand le site l'écrit pour échapper aux robots : « contact [at] domaine.fr », caractères
-codés, protection de Cloudflare, script qui l'écrit à l'affichage, données structurées de la page.
+codés, protection de Cloudflare, script qui l'écrit à l'affichage ou l'assemble en morceaux (protection de Joomla
+comprise), données structurées de la page.
 
 Elle n'est gardée que si elle est celle de l'entreprise : sur le nom de domaine du site, sur un domaine du même nom
 (« atelier-morel.fr » pour « atelier-morel.com », tirets et ordre des mots à part), sur une messagerie publique

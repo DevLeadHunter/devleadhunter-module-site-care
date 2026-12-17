@@ -41,6 +41,10 @@ class PageEmails:
         r"<script[^>]+application/ld\+json[^>]*>(.*?)</script>", flags=re.IGNORECASE | re.DOTALL
     )
     _STRUCTURED_EMAIL: ClassVar[re.Pattern[str]] = re.compile(r'"email"\s*:\s*"([^"]+)"', flags=re.IGNORECASE)
+    _JOINED_TEXTS: ClassVar[re.Pattern[str]] = re.compile(r"[\"']\s*\+\s*[\"']")
+    _JOOMLA_CLOAK: ClassVar[re.Pattern[str]] = re.compile(
+        r"var\s+(?P<name>addy\w*)\s*=\s*'(?P<mailbox>[^']*)'\s*;\s*(?P=name)\s*=\s*(?P=name)\s*\+\s*'(?P<domain>[^']*)'"
+    )
 
     @classmethod
     def of(cls, html: str) -> list[str]:
@@ -53,7 +57,8 @@ class PageEmails:
         Returns:
             The addresses in lower case and in alphabetical order: those shown plainly, those encoded as HTML entities
             or as « %XX » (in a link, or in a script that writes the link once the page shows), those Cloudflare hides
-            from robots, those spelled « contact [at] domaine.fr » and those of the page's structured data.
+            from robots, those spelled « contact [at] domaine.fr », those a script writes from pieces (Joomla's
+            protection among them) and those of the page's structured data.
         """
         percent_decoded_html: str = unquote(html)
         decoded: str = unescape(percent_decoded_html)
@@ -61,6 +66,7 @@ class PageEmails:
         kept_from_robots: list[str] = [
             cls._with_signs_restored(visible),
             *cls._cloudflare_addresses(html),
+            *cls._addresses_written_from_pieces(html),
             *cls._structured_data_emails(decoded),
         ]
         return sorted(
@@ -81,6 +87,21 @@ class PageEmails:
             addresses.append(
                 "".join(chr(int(code[index : index + 2], 16) ^ key) for index in range(2, len(code) - 1, 2))
             )
+        return addresses
+
+    @classmethod
+    def _addresses_written_from_pieces(cls, html: str) -> list[str]:
+        """The addresses a script of the page joins from pieces (« 'contact' + '@' + 'domaine.fr' »), Joomla's too."""
+        addresses: list[str] = []
+        for script in HomePageFacts.INLINE_SCRIPT.findall(html):
+            joined: str = unescape(cls._JOINED_TEXTS.sub("", script))
+            written_whole: list[str] = HomePageFacts.emails_in(unescape(script))
+            addresses += [
+                email for email in HomePageFacts.emails_in(joined) if not any(whole in email for whole in written_whole)
+            ]
+            addresses += [
+                cloak.group("mailbox") + cloak.group("domain") for cloak in cls._JOOMLA_CLOAK.finditer(joined)
+            ]
         return addresses
 
     @classmethod
