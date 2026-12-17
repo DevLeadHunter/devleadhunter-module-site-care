@@ -534,6 +534,13 @@ class HomePageFacts:
             "hotmail.ch",
             "netplus.ch",
             "vtxnet.ch",
+            "swissonline.ch",
+            "protonmail.ch",
+            "pm.me",
+            "tiscali.fr",
+            "pandora.be",
+            "gmx.de",
+            "web.de",
         }
     )
     # Technical marks only (a path, a script host, a generator): a page that merely talks about a tool is not built with it.

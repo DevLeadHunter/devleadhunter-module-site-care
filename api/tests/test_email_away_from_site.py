@@ -111,7 +111,7 @@ def test_a_page_without_an_address_leaves_the_searches_of_the_core_to_look() -> 
 
 
 def test_an_address_whose_domain_receives_no_mail_is_left_out() -> None:
-    pages: _Pages = _Pages({_FACEBOOK_PAGE: "jardins\\u0040sans-courrier.test"})
+    pages: _Pages = _Pages({_FACEBOOK_PAGE: "jardins.guillot\\u0040sans-courrier.test"})
 
     assert asyncio.run(EmailAwayFromSiteFinder(pages).find(_business(), _HOME_PAGE)) is None
 
@@ -188,6 +188,7 @@ def test_an_address_a_search_finds_on_someone_else_s_domain_gives_way_to_the_nex
     [
         pytest.param("jardins.guillot@courriel-ouest.test", True, id="whose mailbox spells the business's name"),
         pytest.param("patron@orange.fr", True, id="on a public mailbox"),
+        pytest.param("patron@protonmail.ch", True, id="on a swiss public mailbox"),
         pytest.param("service@createur-de-sites.test", False, id="of the agency that runs the page"),
         pytest.param("commandes@pieces-auto-ouest.test", False, id="of a supplier"),
     ],
