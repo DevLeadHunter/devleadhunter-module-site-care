@@ -145,6 +145,22 @@ def test_only_a_proven_address_of_a_business_open_to_offers_is_kept_from_a_searc
     assert (found == EmailAwayFromSite(email="contact@courriel-ouest.test", source="search")) is is_kept
 
 
+def test_an_address_the_mail_server_called_unknown_leaves_the_next_search_to_look(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    async def find(_self: ContactFinder, facts: CandidateFacts, _trade: object) -> None:
+        facts.email, facts.email_proof_level = "contact@courriel-ouest.test", EmailProofLevel.PUBLISHED.value
+
+    monkeypatch.setattr(ContactFinder, "find", find)
+    pages: _Pages = _Pages({f"{_FACEBOOK_PAGE}/about": "jardins.guillot\\u0040courriel-ouest.test"})
+
+    found: EmailAwayFromSite | None = asyncio.run(
+        EmailAwayFromSiteFinder(pages).find(_business(), _HOME_PAGE, ["jardins.guillot@courriel-ouest.test"])
+    )
+
+    assert found == EmailAwayFromSite(email="contact@courriel-ouest.test", source="search")
+
+
 def test_the_page_of_a_namesake_found_by_a_search_is_not_read(monkeypatch: pytest.MonkeyPatch) -> None:
     namesake_page: str = "https://www.facebook.com/guillotgroup"
 

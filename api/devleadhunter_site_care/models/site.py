@@ -31,6 +31,8 @@ class SiteCareSite(Base):
         phone: The number of its Google listing.
         email: The address a message goes to.
         email_source: Where the address comes from: ``listing``, ``site``, ``facebook``, ``search`` or ``manual``.
+        refused_emails: The addresses whose mail server called the mailbox unknown when a first message was about to
+            leave: none is taken again for the site.
         status: Where the site stands after its check.
         lead_point: The point that leads its sheet.
         lead_rank: How pressing that point is, the most pressing first in the list (999 without one).
@@ -74,6 +76,7 @@ class SiteCareSite(Base):
     phone: Mapped[str | None] = mapped_column(String(50), nullable=True)
     email: Mapped[str | None] = mapped_column(String(255), nullable=True)
     email_source: Mapped[str | None] = mapped_column(String(16), nullable=True)
+    refused_emails: Mapped[list[str] | None] = mapped_column(JSON, nullable=True)
     google_rating: Mapped[float | None] = mapped_column(Float, nullable=True)
     google_reviews_count: Mapped[int | None] = mapped_column(Integer, nullable=True)
     google_maps_url: Mapped[str | None] = mapped_column(String(700), nullable=True)

@@ -343,6 +343,19 @@ class TestSiteEmailFinder:
         domains_without_mail.add("jardinsguillot.test")
         assert _found(reader) == "jardins.guillot@orange.fr"
 
+    def test_an_address_its_mail_server_called_unknown_is_passed_over(self) -> None:
+        reader = PagesServedFromMemory(
+            {
+                _HOME_URL: '<a href="/contact">Contact</a><a href="/mentions-legales">Mentions légales</a>',
+                f"{_HOME_URL}contact": f"<p>{_ADDRESS}</p>",
+                f"{_HOME_URL}mentions-legales": "<p>Éditeur : jardins.guillot@orange.fr</p>",
+            }
+        )
+
+        found = asyncio.run(SiteEmailFinder(reader).find(_HOME_URL, reading_of(_HOST), [_ADDRESS]))
+
+        assert found == "jardins.guillot@orange.fr"
+
     def test_the_agency_that_signs_many_sites_is_looked_up_once_and_never_taken(self) -> None:
         other_home_url = "https://www.garage-jacquet.test/"
         reader = PagesServedFromMemory(

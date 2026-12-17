@@ -15,6 +15,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import re
+from collections.abc import Collection
 from html import unescape
 from typing import ClassVar
 from urllib.parse import unquote, urldefrag, urljoin
@@ -305,27 +306,28 @@ class SiteEmailFinder:
         self._domain_reached_from: dict[str, str | None] = {}
         self._domain_check: EmailDomainCheck = EmailDomainCheck()
 
-    async def find(self, website: str, reading: SiteReading) -> str | None:
+    async def find(self, website: str, reading: SiteReading, refused_emails: Collection[str] = ()) -> str | None:
         """
         Look for the business's address on its site; a site that misbehaves never raises.
 
         Args:
             website: The site's address.
             reading: The site's last reading: an address on a domain it found without a mail server is passed over.
+            refused_emails: The addresses the business's mail server called unknown, passed over too.
 
         Returns:
             The address, None when the site gives none that is the business's own or takes too long.
         """
         try:
             async with asyncio.timeout(self._SECONDS_PER_SITE):
-                return await self._find(website, reading)
+                return await self._find(website, reading, refused_emails)
         except TimeoutError:
             logger.info("[SiteCare] the email search of %s took too long", website)
         except Exception as error:
             logger.warning("[SiteCare] the email search of %s failed: %s", website, error)
         return None
 
-    async def _find(self, website: str, reading: SiteReading) -> str | None:
+    async def _find(self, website: str, reading: SiteReading, refused_emails: Collection[str]) -> str | None:
         """
         Read the home page, then the pages it links to, then the usual ones, and stop once the business's address shows.
 
@@ -350,7 +352,11 @@ class SiteEmailFinder:
             for url in urls:
                 emails += await self._emails_of_page(url, read_pages)
             emails = reading.without_addresses_that_receive_no_mail(emails)
-            emails = [email for email in emails if await self._domain_check.receives_mail(email)]
+            emails = [
+                email
+                for email in emails
+                if email not in refused_emails and await self._domain_check.receives_mail(email)
+            ]
             found: str | None = BusinessEmail.among(emails, host, host_on_another_domain)
             if found is not None:
                 return found

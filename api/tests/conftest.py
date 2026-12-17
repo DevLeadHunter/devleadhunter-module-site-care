@@ -8,7 +8,7 @@ it, switched off as in production, until a test asks for ``site_care_module_swit
 site: a check is given the reading it would have made.
 """
 
-from collections.abc import Iterator
+from collections.abc import Collection, Iterator
 from dataclasses import replace
 from datetime import datetime, timedelta
 from types import SimpleNamespace
@@ -222,9 +222,13 @@ def emails_found_away_from_sites(monkeypatch: pytest.MonkeyPatch) -> dict[str, E
     found_by_host: dict[str, EmailAwayFromSite] = {}
 
     async def find(
-        _self: EmailAwayFromSiteFinder, business: BusinessLookedFor, _home_html: str | None
+        _self: EmailAwayFromSiteFinder,
+        business: BusinessLookedFor,
+        _home_html: str | None,
+        refused_emails: Collection[str] = (),
     ) -> EmailAwayFromSite | None:
-        return found_by_host.get(SiteAddress.bare_host(business.host))
+        found: EmailAwayFromSite | None = found_by_host.get(SiteAddress.bare_host(business.host))
+        return None if found is not None and found.email in refused_emails else found
 
     monkeypatch.setattr(EmailAwayFromSiteFinder, "find", find)
     return found_by_host
@@ -235,8 +239,11 @@ def emails_found_on_sites(monkeypatch: pytest.MonkeyPatch) -> dict[str, str]:
     """The address the search of a site's pages finds for its business, by host; a host missing here gives none."""
     found_by_host: dict[str, str] = {}
 
-    async def find(_self: SiteEmailFinder, website: str, _reading: SiteReading) -> str | None:
-        return found_by_host.get(SiteAddress.bare_host(SiteAddress.host_of(website)))
+    async def find(
+        _self: SiteEmailFinder, website: str, _reading: SiteReading, refused_emails: Collection[str] = ()
+    ) -> str | None:
+        found: str | None = found_by_host.get(SiteAddress.bare_host(SiteAddress.host_of(website)))
+        return None if found in refused_emails else found
 
     monkeypatch.setattr(SiteEmailFinder, "find", find)
     return found_by_host

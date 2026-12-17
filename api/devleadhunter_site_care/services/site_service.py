@@ -347,9 +347,14 @@ class SiteService:
         site.reading = reading.to_json()
         site.checked_at = reading.read_at
         self._store_summary(site, check.summary)
+        refused_emails: list[str] = site.refused_emails or []
         has_taken_an_address: bool = self.store_found_email(
             site,
-            BusinessEmail.among(reading.emails_that_can_be_written_to, site.host, reading.host_on_another_domain),
+            BusinessEmail.among(
+                [email for email in reading.emails_that_can_be_written_to if email not in refused_emails],
+                site.host,
+                reading.host_on_another_domain,
+            ),
         )
         was_found_hacked: bool = self._note_changes(
             db,
@@ -449,14 +454,15 @@ class SiteService:
         website: str = site.website
         reading: SiteReading = SiteReading.from_json(site.reading)
         business: BusinessLookedFor = BusinessLookedFor.of(site)
+        refused_emails: list[str] = site.refused_emails or []
         db.commit()
         home_page: tuple[str, str] | None = None
         async with SiteReader() as reader:
-            found_email: str | None = await SiteEmailFinder(reader).find(website, reading)
+            found_email: str | None = await SiteEmailFinder(reader).find(website, reading, refused_emails)
             if found_email is None:
                 home_page = await reader.read_home_page_html(website)
         found_away: EmailAwayFromSite | None = (
-            await EmailAwayFromSiteFinder().find(business, home_page[0] if home_page else None)
+            await EmailAwayFromSiteFinder().find(business, home_page[0] if home_page else None, refused_emails)
             if found_email is None
             else None
         )

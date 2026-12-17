@@ -796,6 +796,48 @@ class TestEmailsReadAgainInTheAssistant:
         assert sender_configured == [] and db.query(ScheduledEmail).count() == 0
         assert client.get(site_path, headers=auth_headers).json()["tab"] == "no_email"
 
+    def test_an_address_its_mail_server_called_unknown_is_never_taken_again_for_its_site(
+        self,
+        client: TestClient,
+        auth_headers: dict[str, str],
+        site_to_write: dict[str, Any],
+        missing_mailboxes: set[str],
+        emails_found_on_sites: dict[str, str],
+        emails_found_away_from_sites: dict[str, EmailAwayFromSite],
+    ) -> None:
+        site_path: str = f"{_SITES}/{site_to_write['id']}"
+        refused_email: str = site_to_write["email"]
+        missing_mailboxes.add(refused_email)
+        client.post(f"{site_path}/send", json={}, headers=auth_headers)
+        emails_found_on_sites["jardins-guillot.test"] = refused_email
+        emails_found_away_from_sites["jardins-guillot.test"] = EmailAwayFromSite(email=refused_email, source="search")
+
+        rechecked = client.post(f"{site_path}/recheck", headers=auth_headers).json()
+        searched = client.post(f"{site_path}/find-email", headers=auth_headers).json()
+
+        assert (rechecked["email"], searched["email"], searched["tab"]) == (None, None, "no_email")
+
+    def test_an_address_refused_for_its_domain_is_taken_again_once_the_domain_receives_mail(
+        self,
+        client: TestClient,
+        auth_headers: dict[str, str],
+        db: Session,
+        site_to_write: dict[str, Any],
+        domains_without_mail: set[str],
+        emails_found_on_sites: dict[str, str],
+    ) -> None:
+        site_path: str = f"{_SITES}/{site_to_write['id']}"
+        db.get(SiteCareSite, site_to_write["id"]).email = "contact@ancienne-adresse.test"
+        db.commit()
+        domains_without_mail.add("ancienne-adresse.test")
+        client.post(f"{site_path}/send", json={}, headers=auth_headers)
+        domains_without_mail.clear()
+        emails_found_on_sites["jardins-guillot.test"] = "contact@ancienne-adresse.test"
+
+        searched = client.post(f"{site_path}/find-email", headers=auth_headers).json()
+
+        assert searched["email"] == "contact@ancienne-adresse.test"
+
     def test_a_planned_email_blocks_another_send_until_it_is_called_off(
         self,
         client: TestClient,

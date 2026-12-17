@@ -11,6 +11,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import re
+from collections.abc import Collection
 from dataclasses import dataclass
 from typing import Any, ClassVar
 
@@ -220,13 +221,17 @@ class EmailAwayFromSiteFinder:
         self._client: BrightDataClient = client or BrightDataClient()
         self._domain_check: EmailDomainCheck = EmailDomainCheck()
 
-    async def find(self, business: BusinessLookedFor, home_html: str | None) -> EmailAwayFromSite | None:
+    async def find(
+        self, business: BusinessLookedFor, home_html: str | None, refused_emails: Collection[str] = ()
+    ) -> EmailAwayFromSite | None:
         """
         Look for the address of a site's business away from the site; a search that fails never raises.
 
         Args:
             business: The business of the site without an address.
             home_html: The site's home page, None when it could not be read.
+            refused_emails: The addresses the business's mail server called unknown: a source that gives one leaves
+                the next to look.
 
         Returns:
             The address and where it was read, None when nothing sure was found or the search took too long.
@@ -235,7 +240,7 @@ class EmailAwayFromSiteFinder:
             return None
         try:
             async with asyncio.timeout(self._SECONDS_PER_SITE):
-                found: EmailAwayFromSite | None = await self._find(business, home_html)
+                found: EmailAwayFromSite | None = await self._find(business, home_html, refused_emails)
         except TimeoutError:
             logger.info("[SiteCare] the email search away from %s took too long", business.host)
             return None
@@ -246,14 +251,16 @@ class EmailAwayFromSiteFinder:
             return None
         return found
 
-    async def _find(self, business: BusinessLookedFor, home_html: str | None) -> EmailAwayFromSite | None:
+    async def _find(
+        self, business: BusinessLookedFor, home_html: str | None, refused_emails: Collection[str]
+    ) -> EmailAwayFromSite | None:
         """The address of the Facebook page the site links to, else what the core's searches give."""
         linked_page: str | None = (
             FacebookPageEmails.page_linked_by(home_html, business.host, business.name) if home_html else None
         )
         if linked_page is not None:
             on_linked_page: str | None = await self._email_of_facebook_page(linked_page, business.host)
-            if on_linked_page is not None:
+            if on_linked_page is not None and on_linked_page not in refused_emails:
                 return EmailAwayFromSite(email=on_linked_page, source="facebook")
         facts: CandidateFacts = CandidateFacts(
             name=business.name,
@@ -268,7 +275,11 @@ class EmailAwayFromSiteFinder:
         await ContactFinder(self._client, search_judge).find(facts, TradeCatalog.resolve(business.trade))
         if facts.refuses_advertising or facts.is_other_business:
             return None
-        if facts.email is not None and facts.email_proof_level != EmailProofLevel.GUESSED.value:
+        if (
+            facts.email is not None
+            and facts.email_proof_level != EmailProofLevel.GUESSED.value
+            and facts.email not in refused_emails
+        ):
             return EmailAwayFromSite(email=facts.email, source="search")
         found_page: str | None = facts.facebook_url
         if (
@@ -277,10 +288,12 @@ class EmailAwayFromSiteFinder:
             and FacebookPageEmails.is_page_of(found_page, business.host, business.name)
         ):
             on_found_page: str | None = await self._email_of_facebook_page(found_page, business.host)
-            if on_found_page is not None:
+            if on_found_page is not None and on_found_page not in refused_emails:
                 return EmailAwayFromSite(email=on_found_page, source="facebook")
         cited: str | None = await self._email_cited_on_the_web(business)
-        return EmailAwayFromSite(email=cited, source="search") if cited is not None else None
+        if cited is None or cited in refused_emails:
+            return None
+        return EmailAwayFromSite(email=cited, source="search")
 
     async def _email_cited_on_the_web(self, business: BusinessLookedFor) -> str | None:
         """The address of the site's domain that the pages Google finds for it cite, None when none does."""
