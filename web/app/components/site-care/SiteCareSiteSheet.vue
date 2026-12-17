@@ -577,13 +577,37 @@ async function sendMail(sendAt: string | null): Promise<void> {
     return
   }
   if (outcome.sentCount === 0) {
-    reviewMailsAgain()
+    await showSendRefusal(sentSiteId)
     return
   }
   outcomeTitle.value = SiteCareMailWording.buildSheetOutcomeLabel(writtenMailKind.value, outcome.scheduledLabel)
   step.value = 'outcome'
   scrollToTop()
   site.value = await SiteCareService.getSite(sentSiteId).catch((): SiteCareSiteDetail | null => site.value)
+}
+
+/**
+ * Show why the email did not leave: on the sheet when the address was refused and taken off the site, so that
+ * « Chercher son e-mail » shows, on the email otherwise.
+ * @param sentSiteId - The site whose email did not leave.
+ * @returns A promise resolved once the refusal is shown.
+ */
+async function showSendRefusal(sentSiteId: number): Promise<void> {
+  const sendRefusal: string | null = currentMail.value?.sendRefusal ?? null
+  const reloadedSite: SiteCareSiteDetail | null = await SiteCareService.getSite(sentSiteId).catch(
+    (): SiteCareSiteDetail | null => null,
+  )
+
+  if (sentSiteId !== site.value?.id) {
+    return
+  }
+  if (reloadedSite === null || reloadedSite.email !== null) {
+    reviewMailsAgain()
+    return
+  }
+  site.value = reloadedSite
+  leaveMail()
+  actionFailureMessage.value = sendRefusal
 }
 
 /**
