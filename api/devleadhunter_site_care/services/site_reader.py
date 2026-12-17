@@ -12,9 +12,12 @@ which also asks for the home page as other readers than a visitor
 from __future__ import annotations
 
 import asyncio
+import base64
+import binascii
 import logging
 import re
 import ssl
+import sys
 from dataclasses import asdict, dataclass, field
 from datetime import datetime
 from html import unescape
@@ -496,7 +499,7 @@ class SiteAddress:
 @dataclass(frozen=True)
 class HiddenBlock:
     """
-    A block of a page that its own style hides from the visitor.
+    A block of a page that its style hides from the visitor.
 
     Attributes:
         start: Where its opening tag starts in the page.
@@ -504,12 +507,15 @@ class HiddenBlock:
         content_end: Where its content ends, at its closing tag (the page's end when it never closes).
         is_found_by_page_search: Whether the browser's page search (Ctrl + F) finds its text: true when it is only
             pushed off the screen, shrunk or transparent, false when the page does not draw it at all.
+        is_hidden_by_a_coded_script: Whether a script of the page, coded so that no one reads it, pushes it off the
+            screen, which no honest business does.
     """
 
     start: int
     content_start: int
     content_end: int
     is_found_by_page_search: bool
+    is_hidden_by_a_coded_script: bool = False
 
 
 class HomePageFacts:
@@ -607,6 +613,16 @@ class HomePageFacts:
     )
     _UNDRAWN_STYLE: ClassVar[re.Pattern[str]] = re.compile(
         r"(?<![\w-])(?:display\s*:\s*none|visibility\s*:\s*hidden)", re.IGNORECASE
+    )
+    INLINE_SCRIPT: ClassVar[re.Pattern[str]] = re.compile(
+        r"<script\b(?![^>]*\bsrc\s*=)[^>]*>(?P<code>.*?)</script\s*>", re.IGNORECASE | re.DOTALL
+    )
+    _CODED_SCRIPT_CALL: ClassVar[re.Pattern[str]] = re.compile(r"\b(?:atob|fromCharCode)\s*\(")
+    _BASE64_TEXT: ClassVar[re.Pattern[str]] = re.compile(r"[\"']([A-Za-z0-9+/]{40,}={0,2})[\"']")
+    _CHARACTER_CODES: ClassVar[re.Pattern[str]] = re.compile(r"\d{1,7}(?:\s*[;,]\s*\d{1,7}){9,}")
+    _ELEMENT_BY_ID: ClassVar[re.Pattern[str]] = re.compile(
+        r"getElementById\(\s*[\"'](?P<by_id>[\w-]+)[\"']|querySelector\(\s*[\"'][a-z]*#(?P<by_selector>[\w-]+)[\"']",
+        re.IGNORECASE,
     )
     HIDDEN_GAMBLING_LINKS_KEPT: ClassVar[int] = 5
     LINK_ADDRESS_LONGEST: ClassVar[int] = 80
@@ -1008,7 +1024,7 @@ class HomePageFacts:
     @classmethod
     def hidden_blocks(cls, html: str) -> list[HiddenBlock]:
         """
-        The blocks of a page that their own style hides from the visitor.
+        The blocks of a page that their own style, or a coded script of the page, hides from the visitor.
 
         Args:
             html: The page's HTML.
@@ -1047,6 +1063,14 @@ class HomePageFacts:
 
     @classmethod
     def _hidden_blocks(cls, html: str) -> list[HiddenBlock]:
+        """Each block of the page hidden by its own style or by a coded script, in the page's order."""
+        return sorted(
+            [*cls._blocks_hidden_by_their_own_style(html), *cls._blocks_hidden_by_a_coded_script(html)],
+            key=lambda block: block.start,
+        )
+
+    @classmethod
+    def _blocks_hidden_by_their_own_style(cls, html: str) -> list[HiddenBlock]:
         """Each block of the page hidden by its own style."""
         blocks: list[HiddenBlock] = []
         for opening in cls._STYLED_TAG.finditer(html):
@@ -1064,6 +1088,67 @@ class HomePageFacts:
                 )
             )
         return blocks
+
+    @classmethod
+    def _blocks_hidden_by_a_coded_script(cls, html: str) -> list[HiddenBlock]:
+        """Each block that a coded script of the page (Base64, character codes) pushes off the screen once it runs."""
+        blocks: list[HiddenBlock] = []
+        for script in cls.INLINE_SCRIPT.finditer(html):
+            code: str = script.group("code")
+            if cls._CODED_SCRIPT_CALL.search(code) is None:
+                continue
+            for decoded in cls._decoded_texts(code):
+                target: re.Match[str] | None = cls._ELEMENT_BY_ID.search(decoded)
+                if (
+                    target is None
+                    or cls._HIDING_STYLE.search(decoded) is None
+                    or cls._UNDRAWN_STYLE.search(decoded) is not None
+                ):
+                    continue
+                element_id: str = target.group("by_id") or target.group("by_selector")
+                opening: re.Match[str] | None = re.search(
+                    rf"<(?P<tag>[a-z][a-z0-9]*)\b[^>]*?(?<![\w-])id\s*=\s*[\"']{re.escape(element_id)}[\"'][^>]*>",
+                    html,
+                    flags=re.IGNORECASE,
+                )
+                if opening is None or opening.group("tag").lower() in cls._TAGS_WITHOUT_CONTENT:
+                    continue
+                blocks.append(
+                    HiddenBlock(
+                        start=opening.start(),
+                        content_start=opening.end(),
+                        content_end=cls._end_of_element(html, opening.group("tag"), opening.end()),
+                        is_found_by_page_search=True,
+                        is_hidden_by_a_coded_script=True,
+                    )
+                )
+                break
+        return blocks
+
+    @classmethod
+    def _decoded_texts(cls, code: str) -> list[str]:
+        """What a coded script says once decoded: its Base64 texts, and the texts its lists of character codes hold."""
+        base64_texts: list[str] = []
+        for base64_text in cls._BASE64_TEXT.findall(code):
+            try:
+                base64_texts.append(base64.b64decode(base64_text).decode("utf-8", errors="replace"))
+            except (binascii.Error, ValueError):
+                continue
+        return base64_texts + [
+            characters
+            for text in (code, *base64_texts)
+            for codes in cls._CHARACTER_CODES.findall(text)
+            for characters in cls._characters_of(codes)
+        ]
+
+    @staticmethod
+    def _characters_of(codes: str) -> list[str]:
+        """The text a list of character codes stands for, read forwards then backwards; none when a code is too high."""
+        numbers: list[int] = [int(number) for number in re.findall(r"\d+", codes)]
+        if any(number > sys.maxunicode for number in numbers):
+            return []
+        characters: str = "".join(chr(number) for number in numbers)
+        return [characters, characters[::-1]]
 
     @staticmethod
     def _outermost_blocks(blocks: list[HiddenBlock]) -> list[HiddenBlock]:

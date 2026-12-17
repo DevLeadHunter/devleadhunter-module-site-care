@@ -63,7 +63,7 @@ class PlantedWords:
             r"\b(?:rolex|herm[eè]s|gucci|c[eé]line|armani|jimmy\s+choo)\s+replica\b|\bfake\s+(?:rolex|watches)\b",
             r"\bescorts?\s+(?:girls?|forum|agency|services?)\b|\bescortforum|\b(?:porno?|hentai|bokep)\b",
             r"\bsex\s+(?:cams?|videos?|chat|dolls?)\b",
-            r"\bessay\s+writ\w+|\bwrite\s+my\s+(?:essay|paper)\b|\bpaper\s+writing\s+service",
+            r"\bessay\s*writ\w+|\bwrite\s*my\s*(?:essays?|papers?)|\bpaper\s*writing\s*service",
             r"\bbitcoin\s+mixer\b|биткоин\s+миксер|\bpayday\s+loans?\b",
         )
     )
@@ -421,7 +421,10 @@ class HackSignFacts:
                 link for link in outside_links if block.start <= link.position < block.content_end
             ]
             planted: list[OutsideLink] = [
-                link for link in hidden_links if PlantedWords.is_planted_beyond_doubt(f"{link.href} {link.words}")
+                link
+                for link in hidden_links
+                if block.is_hidden_by_a_coded_script
+                or PlantedWords.is_planted_beyond_doubt(f"{link.href} {link.words}")
             ]
             worth_a_look: list[OutsideLink] = [
                 link for link in hidden_links if link not in planted and cls._is_worth_a_look(link, own_name)

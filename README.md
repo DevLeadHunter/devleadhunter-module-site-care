@@ -111,7 +111,8 @@ Un piratage est retenu sur l'un de ces signes (`HackSignKind`, lus par `services
 
 - des liens ou un texte **cachés au visiteur** (bloc non affiché, de taille nulle ou poussé hors de l'écran) qui vendent
   ce que les pirates ajoutent : jeux d'argent, médicaments, contrefaçons, sites pour adultes, devoirs à acheter. Le mot
-  « casino » seul ne suffit pas ;
+  « casino » seul ne suffit pas. Les liens d'un bloc qu'un script codé (Base64, codes de caractères) pousse hors de
+  l'écran suffisent, quels que soient leurs mots ;
 - une **autre page servie au robot de Google** qu'au visiteur, ou une page servie à une adresse qui n'existe pas ;
 - un visiteur **envoyé vers un autre site** quand il arrive de Google sur son téléphone ;
 - des **articles** publiés sur le site qui vendent la même chose ;

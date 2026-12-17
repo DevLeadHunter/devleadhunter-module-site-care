@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import base64
 from datetime import UTC, datetime, timedelta
 from email.utils import format_datetime
 from types import SimpleNamespace
@@ -70,6 +71,7 @@ class TestPlantedWords:
             "il Viagra è disponibile in farmacia senza ricetta",
             "replica jimmy choo",
             "online essay writing services",
+            "https://writemypaper24.example/",
             "Биткоин миксер | bitcoin mixer",
             "Pin Up Casino Türkiye",
             "melbet officiel : guide d’inscription pas à pas",
@@ -138,6 +140,13 @@ def _home(body_extra: str) -> ShownPage:
     return ShownPage.of(ServedPage(200, _HOME_URL, _html("Jardins Guillot", _GARDEN_WORDS, body_extra=body_extra)))
 
 
+def _coded_script(script: str) -> str:
+    """A script written the way hacks write theirs: its character codes backwards, in a text coded in Base64."""
+    codes: str = ";".join(str(ord(character)) for character in reversed(script))
+    expression: str = f"\"{codes}\".split(';').reverse().map(code=>String.fromCharCode(code)).join('')"
+    return f'<script>eval(eval(atob("{base64.b64encode(expression.encode()).decode()}")))</script>'
+
+
 class TestHiddenInTheHomePage:
     def test_links_pushed_off_the_screen_are_told_with_their_words_and_a_word_to_search(self) -> None:
         home_page = _home(
@@ -161,6 +170,40 @@ class TestHiddenInTheHomePage:
 
         assert sign is not None and sign.is_sure
         assert sign.details == ["« best online casino bonus » → jeux.example"]
+
+    def test_links_a_coded_script_pushes_off_the_screen_are_planted_beyond_doubt(self) -> None:
+        home_page = _home(
+            '<div id="mot-12">Un mot de la semaine <a href="https://redaction.example/">nos conseils</a></div>'
+            + _coded_script(
+                ";bloc=document.querySelector('div#mot-12');"
+                "bloc.style.cssText='position:absolute;top:-9000px;left:-9000px'"
+            )
+        )
+
+        sign = HackSignFacts.hidden_sign(home_page, _HOST)
+
+        assert sign is not None
+        assert (sign.kind, sign.is_sure) == (HackSignKind.HIDDEN_LINKS.value, True)
+        assert sign.details == ["« nos conseils » → redaction.example"]
+        assert len(HackSignFacts.hidden_content(home_page.html, _HOST).blocks) == 1
+
+    def test_a_script_anyone_can_read_or_a_coded_script_that_does_not_push_off_the_screen_is_no_sign(self) -> None:
+        readable_script = _home(
+            '<div id="bandeau"><a href="https://avis-clients.example/">Nos avis</a></div>'
+            "<script>document.getElementById('bandeau').style.cssText='display:none'</script>"
+        )
+        coded_script_that_hides_nothing = _home(
+            '<div id="bandeau"><a href="https://avis-clients.example/">Nos avis</a></div>'
+            + _coded_script(";console.log(document.getElementById('bandeau').textContent)")
+        )
+        coded_script_that_closes_a_banner = _home(
+            '<div id="bandeau"><a href="https://avis-clients.example/">Nos avis</a></div>'
+            + _coded_script(";document.getElementById('bandeau').style.cssText='display:none'")
+        )
+
+        assert HackSignFacts.hidden_sign(readable_script, _HOST) is None
+        assert HackSignFacts.hidden_sign(coded_script_that_hides_nothing, _HOST) is None
+        assert HackSignFacts.hidden_sign(coded_script_that_closes_a_banner, _HOST) is None
 
     def test_a_hidden_text_or_a_link_an_honest_business_could_hide_is_left_to_the_judge(self) -> None:
         hidden_text = _home('<div style="display:none">Meilleur casino en ligne, machines à sous en ligne</div>')
