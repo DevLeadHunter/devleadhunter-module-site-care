@@ -760,9 +760,8 @@ class TestReadingASite:
     ) -> None:
         english_blog = _html("My food blog", "Welcome to my blog about street food and travel around the world. " * 3)
         reading = reading_of(_HOST, home_html=english_blog, home_url=_HOME_URL, **facts)
-        reader = SiteServedFromMemory(reading, pages, {"visitor": _NOT_FOUND})
-
         judge = JudgeWithOneAnswer(None, articles_answer=True)
+        reader = SiteServedFromMemory(reading, pages, {"visitor": _NOT_FOUND})
 
         asyncio.run(HackSignReader(reader, judge, _GUILLOT).read_into(reading))
 
