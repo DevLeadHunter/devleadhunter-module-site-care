@@ -733,6 +733,24 @@ class TestReadingASite:
         assert [sign.is_sure for sign in reading.hack_signs] == expected
 
     @pytest.mark.parametrize(
+        ("is_sure", "judge_answer", "expected"),
+        [(True, False, True), (False, True, True), (False, False, False), (False, None, False)],
+        ids=["sure", "found foreign by the judge", "the business's own", "no answer"],
+    )
+    def test_a_sign_read_again_for_its_proof_counts_as_the_reading_counts_it(
+        self, is_sure: bool, judge_answer: bool | None, expected: bool
+    ) -> None:
+        sign = HackSign(
+            kind=HackSignKind.OTHER_PAGE_FOR_GOOGLE.value,
+            details=["Clavier pour ordinateur"],
+            is_sure=is_sure,
+            compared_with="Jardins Guillot",
+        )
+        sign_reader = HackSignReader(SiteServedFromMemory(reading_of(_HOST), {}), JudgeWithOneAnswer(judge_answer))
+
+        assert asyncio.run(sign_reader.proves_a_hack(sign)) is expected
+
+    @pytest.mark.parametrize(
         ("pages", "facts"),
         [({("visitor", f"{_HOME_URL}feed/"): _CASINO_FEED}, {}), ({}, {"has_hidden_gambling_link": True})],
         ids=["a sign of a hack", "a hidden gambling link"],

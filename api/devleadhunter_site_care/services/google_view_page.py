@@ -32,17 +32,18 @@ class GoogleViewPage:
 
         Returns:
             The page to photograph, None when the site does not answer or now serves the robot
-            nothing that is surely planted.
+            nothing that proves a hack.
         """
         async with SiteReader() as reader:
             home: tuple[str, str] | None = await reader.read_home_page_html(website_url)
             if home is None:
                 return None
             home_page: ShownPage = ShownPage.of(ServedPage(status_code=200, url=home[1], html=home[0]))
-            shown_to_google: ShownPage | None = await self._home_page_planted_for_google(reader, home_page)
+            sign_reader: HackSignReader = HackSignReader(reader)
+            shown_to_google: ShownPage | None = await self._home_page_planted_for_google(reader, sign_reader, home_page)
             if shown_to_google is None:
-                ghost: tuple[HackSign, ShownPage] | None = await HackSignReader(reader).ghost_page(home_page)
-                shown_to_google = ghost[1] if ghost is not None and ghost[0].is_sure else None
+                ghost: tuple[HackSign, ShownPage] | None = await sign_reader.ghost_page(home_page)
+                shown_to_google = ghost[1] if ghost is not None and await sign_reader.proves_a_hack(ghost[0]) else None
         if shown_to_google is None:
             return None
         return self.render(shown_to_google, home_page, host=SiteAddress.host_of(website_url))
@@ -75,14 +76,16 @@ class GoogleViewPage:
         )
 
     @staticmethod
-    async def _home_page_planted_for_google(reader: SiteReader, home_page: ShownPage) -> ShownPage | None:
-        """The home page as the robot is served it, None when it is not surely another page planted for it."""
+    async def _home_page_planted_for_google(
+        reader: SiteReader, sign_reader: HackSignReader, home_page: ShownPage
+    ) -> ShownPage | None:
+        """The home page as the robot is served it, None when it is not another page that proves a hack."""
         served: ServedPage | None = await reader.read_page_as(home_page.url, HackSignReader.GOOGLE_ROBOT_HEADERS)
         if served is None:
             return None
         shown_to_google: ShownPage = ShownPage.of(served)
         sign: HackSign | None = HackSignFacts.other_page_sign(home_page, shown_to_google)
-        return shown_to_google if sign is not None and sign.is_sure else None
+        return shown_to_google if sign is not None and await sign_reader.proves_a_hack(sign) else None
 
 
 google_view_page = GoogleViewPage()

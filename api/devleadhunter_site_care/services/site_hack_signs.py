@@ -1038,6 +1038,19 @@ class HackSignReader:
         page: ServedPage | None = await self._reader.read_page_as(url, identity_headers)
         return ShownPage.of(page) if page is not None else None
 
+    async def proves_a_hack(self, sign: HackSign) -> bool:
+        """
+        Whether a sign counts as a hack, as a reading of the site counts it.
+
+        Args:
+            sign: The sign, read from the site now.
+
+        Returns:
+            True when it is sure, or when the judge finds what it found foreign to the business.
+        """
+        judged: HackSign | None = await self._judged(sign)
+        return judged is not None and judged.is_sure
+
     async def _judged(self, sign: HackSign) -> HackSign | None:
         """A sure sign as it is; an unsure one made sure or dropped by the judge, kept unsure when it cannot tell."""
         if sign.is_sure:
