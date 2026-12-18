@@ -183,6 +183,8 @@ class SiteReading:
         home_html: The home page's text, kept only until the signs of a hack are read.
         home_url: The address the home page was served from, kept only until the signs of a hack are read.
         host_on_another_domain: The host the home page was finally served from, when it is on another domain.
+        leads_to_a_page_inside_another_domain: Whether the address led to a page inside a site on another domain
+            (a hotel's page in a directory, a shelf in a chain's shop) rather than to its home page.
         has_mail_server: Whether the domain receives mail (MX); None when the lookup failed.
         has_spf: Whether the domain declares its senders; None when the lookup failed.
         has_dmarc: Whether the domain has a DMARC rule; None when the lookup failed.
@@ -219,6 +221,7 @@ class SiteReading:
     home_html: str = ""
     home_url: str = ""
     host_on_another_domain: str | None = None
+    leads_to_a_page_inside_another_domain: bool = False
     has_mail_server: bool | None = None
     has_spf: bool | None = None
     has_dmarc: bool | None = None
@@ -245,6 +248,12 @@ class SiteReading:
             or HomePageFacts.is_gambling_host(self.host_on_another_domain)
         ):
             return AddressDoubt.LEADS_TO_GAMBLING_SITE
+        if (
+            self.host_on_another_domain is not None
+            and self.leads_to_a_page_inside_another_domain
+            and not SiteAddress.carries_the_name_of(self.host_on_another_domain, self.host)
+        ):
+            return AddressDoubt.LEADS_TO_PAGE_ON_ANOTHER_SITE
         if self.has_gambling_title:
             return AddressDoubt.TITLE_SELLS_GAMBLING
         if self.has_title_in_another_alphabet:
@@ -346,6 +355,7 @@ class SiteAddress:
     _HOME_PAGE_PATHS: ClassVar[frozenset[str]] = frozenset(
         {"", "fr", "en", "home", "accueil", "index.html", "index.php"}
     )
+    _SHORTEST_NAME_HELD: ClassVar[int] = 4
 
     @staticmethod
     def host_of(website: str) -> str:
@@ -470,6 +480,24 @@ class SiteAddress:
         page_host: str = SiteAddress.bare_host(SiteAddress.host_of(page_url))
         is_same_domain: bool = SiteAddress.mail_domain_of(page_host) == SiteAddress.mail_domain_of(host)
         return None if is_same_domain or not page_host else page_host
+
+    @staticmethod
+    def carries_the_name_of(other_host: str, host: str) -> bool:
+        """
+        Whether the domain a site's address led to carries the site's name.
+
+        Args:
+            other_host: The host the address led to.
+            host: The site's host.
+
+        Returns:
+            True when one name holds the other, hyphens apart: « restaurant-guillot.test » or « guillot.example »
+            next to « guillot.test ». False for a name of its own, such as a directory's or a network's.
+        """
+        shorter, longer = sorted(
+            (SiteAddress.mail_domain_of(each).split(".")[0].replace("-", "") for each in (other_host, host)), key=len
+        )
+        return shorter == longer or (len(shorter) >= SiteAddress._SHORTEST_NAME_HELD and shorter in longer)
 
     @staticmethod
     def is_own_site(
@@ -724,6 +752,9 @@ class HomePageFacts:
         reading.has_gambling_title = cls.is_gambling_text(title) or cls.is_written_in_indonesian(title)
         reading.has_title_in_another_alphabet = cls.is_in_another_alphabet(title or visible[:300])
         reading.host_on_another_domain = SiteAddress.host_on_another_domain(reading.host, page_url)
+        reading.leads_to_a_page_inside_another_domain = reading.host_on_another_domain is not None and not (
+            SiteAddress.is_a_home_page(page_url)
+        )
 
     @staticmethod
     def visible_text(html: str) -> str:
