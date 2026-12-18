@@ -14,6 +14,7 @@ class AddressDoubtWording:
 
     _LIST_LINES: ClassVar[dict[AddressDoubt, str]] = {
         AddressDoubt.LEADS_TO_GAMBLING_SITE: "L’adresse renvoie vers un site de jeux d’argent",
+        AddressDoubt.LEADS_TO_PAGE_ON_ANOTHER_SITE: "L’adresse renvoie vers la page d’un autre site",
         AddressDoubt.TITLE_SELLS_GAMBLING: "Le site affiche des jeux d’argent",
         AddressDoubt.TITLE_IN_ANOTHER_ALPHABET: "Le site s’affiche dans une autre langue",
         AddressDoubt.FOREIGN_PAGE_WITH_PLANTED_CONTENT: "Le site n’est plus en français et montre autre chose",
@@ -57,6 +58,12 @@ class AddressDoubtWording:
             return (
                 f"L’adresse du site renvoie aujourd’hui vers {reading.host_on_another_domain}, un site de jeux "
                 f"d’argent. Le nom de domaine n’est sans doute plus à l’entreprise. {cls._DO_NOT_WRITE_ADVICE}"
+            )
+        if doubt == AddressDoubt.LEADS_TO_PAGE_ON_ANOTHER_SITE:
+            return (
+                f"L’adresse du site renvoie aujourd’hui vers une page de {reading.host_on_another_domain}, un autre "
+                "site (un annuaire, une chaîne de magasins) : ce que le module y lirait (piratage, mises à jour) "
+                f"serait celui de cet autre site. {cls._DO_NOT_WRITE_ADVICE}"
             )
         if doubt == AddressDoubt.TITLE_SELLS_GAMBLING:
             return (

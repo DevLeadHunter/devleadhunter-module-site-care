@@ -85,6 +85,7 @@ class AddressDoubt(StrEnum):
     """Why a site's address may no longer be the business's own: what a hack hides is shown there openly."""
 
     LEADS_TO_GAMBLING_SITE = "leads_to_gambling_site"
+    LEADS_TO_PAGE_ON_ANOTHER_SITE = "leads_to_page_on_another_site"
     TITLE_SELLS_GAMBLING = "title_sells_gambling"
     TITLE_IN_ANOTHER_ALPHABET = "title_in_another_alphabet"
     FOREIGN_PAGE_WITH_PLANTED_CONTENT = "foreign_page_with_planted_content"

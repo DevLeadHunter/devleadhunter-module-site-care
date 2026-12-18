@@ -242,6 +242,50 @@ class TestDoubtfulAddress:
 
         assert (moved.address_doubt, renamed.address_doubt) == (AddressDoubt.LEADS_TO_GAMBLING_SITE, None)
 
+    def test_an_address_that_leads_to_a_page_inside_another_site_is_doubtful(self) -> None:
+        directory = reading_of(
+            host_on_another_domain="annuaire-hotels.example", leads_to_a_page_inside_another_domain=True
+        )
+        moved = reading_of(
+            host_on_another_domain="restaurant-jardins-guillot.example", leads_to_a_page_inside_another_domain=True
+        )
+        renamed = reading_of(host_on_another_domain="paysages-du-lac.example")
+
+        assert directory.address_doubt == AddressDoubt.LEADS_TO_PAGE_ON_ANOTHER_SITE
+        assert (moved.address_doubt, renamed.address_doubt) == (None, None)
+
+    @pytest.mark.parametrize(
+        ("page_url", "leads_inside"),
+        [
+            ("https://annuaire-hotels.example/hotel-du-lac/?ref=18", True),
+            ("https://www.paysages-du-lac.example/", False),
+            ("https://www.jardins-guillot.test/tarifs", False),
+        ],
+        ids=["a page inside another domain", "the home page of another domain", "a page of its own domain"],
+    )
+    def test_a_home_page_served_from_inside_another_domain_is_told(self, page_url: str, leads_inside: bool) -> None:
+        reading = SiteReading(host="www.jardins-guillot.test", read_at=CHECK_DAY, status_code=200)
+
+        HomePageFacts.read_into(reading, "<html><head><title>Hôtel du Lac</title></head></html>", page_url)
+
+        assert reading.leads_to_a_page_inside_another_domain is leads_inside
+
+    @pytest.mark.parametrize(
+        ("other_host", "host", "carries_it"),
+        [
+            ("guillot.example", "www.guillot.test", True),
+            ("restaurant-guillot.test", "guillot.test", True),
+            ("jardinsguillot.example", "jardins-guillot.test", True),
+            ("annuaire-hotels.example", "guillot.test", False),
+            ("abcd-hotels.example", "abc.test", False),
+        ],
+        ids=["another ending", "a longer name", "hyphens apart", "a name of its own", "too short a name"],
+    )
+    def test_a_domain_carries_the_site_name_when_one_name_holds_the_other(
+        self, other_host: str, host: str, carries_it: bool
+    ) -> None:
+        assert SiteAddress.carries_the_name_of(other_host, host) is carries_it
+
     def test_gambling_shown_openly_is_doubtful_where_hidden_links_are_a_hack(self) -> None:
         replaced = reading_of(has_gambling_title=True)
         link_for_sale = reading_of(gambling_links=["jeux.example"])

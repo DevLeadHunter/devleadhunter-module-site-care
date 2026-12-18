@@ -1005,6 +1005,7 @@ class TestSomeoneElseSSite:
             {"has_title_in_another_alphabet": True},
             {"is_foreign_page_with_planted_content": True},
             {"is_articles_page_with_planted_content": True},
+            {"host_on_another_domain": "annuaire-hotels.example", "leads_to_a_page_inside_another_domain": True},
         ):
             site = SimpleNamespace(reading=reading_of(_HOST, **facts).to_json())
 
